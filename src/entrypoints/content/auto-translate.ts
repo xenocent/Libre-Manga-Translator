@@ -706,21 +706,23 @@ export class AutoTranslateOrchestrator {
   private isQualifyingImage(img: MangaTargetElement): boolean {
     if (this.activeRule?.imageSelector) {
       try {
-        if (img.matches(this.activeRule.imageSelector)) {
-          // Site selectors are trusted — the maintainer declares "these are
-          // pages" via imageSelector, so we only guard against degenerate
-          // elements (zero-size placeholders, 1×1 trackers) with a floor, not
-          // an aspect-ratio gate. The aspect check I tried here rejected
-          // landscape-format canvas readers (manga-one) entirely, returning
-          // 0/0/0/0 — the selector is the signal, not the element's shape.
-          const clientW = img.clientWidth || img.offsetWidth;
-          const clientH = img.clientHeight || img.offsetHeight;
-          const natW = "naturalWidth" in img ? img.naturalWidth : clientW;
-          const natH = "naturalHeight" in img ? img.naturalHeight : clientH;
-          const width = Math.max(natW, clientW);
-          const height = Math.max(natH, clientH);
-          return width >= 200 && height >= 200;
-        }
+        // The rule's selector is authoritative: a non-match (e.g. rawkuma's
+        // chapter cover, 1400px natural / 100px rendered) must not fall through
+        // to the shape heuristic below, which reads natural width and admits it.
+        if (!img.matches(this.activeRule.imageSelector)) return false;
+        // Site selectors are trusted — the maintainer declares "these are
+        // pages" via imageSelector, so we only guard against degenerate
+        // elements (zero-size placeholders, 1×1 trackers) with a floor, not
+        // an aspect-ratio gate. The aspect check I tried here rejected
+        // landscape-format canvas readers (manga-one) entirely, returning
+        // 0/0/0/0 — the selector is the signal, not the element's shape.
+        const clientW = img.clientWidth || img.offsetWidth;
+        const clientH = img.clientHeight || img.offsetHeight;
+        const natW = "naturalWidth" in img ? img.naturalWidth : clientW;
+        const natH = "naturalHeight" in img ? img.naturalHeight : clientH;
+        const width = Math.max(natW, clientW);
+        const height = Math.max(natH, clientH);
+        return width >= 200 && height >= 200;
       } catch {
         // Selector syntax error fallback
       }
@@ -734,6 +736,10 @@ export class AutoTranslateOrchestrator {
     const naturalH = "naturalHeight" in img ? img.naturalHeight : img.height;
     const clientW = img.clientWidth || img.offsetWidth;
     const clientH = img.clientHeight || img.offsetHeight;
+
+    // A hi-res cover shown as a 100px thumbnail has page-sized natural
+    // dimensions; once laid out, its on-screen size is what marks it a thumbnail.
+    if (clientW > 0 && (clientW < 260 || clientH < 260)) return false;
 
     const width = naturalW > 0 ? naturalW : clientW;
     const height = naturalH > 0 ? naturalH : clientH;

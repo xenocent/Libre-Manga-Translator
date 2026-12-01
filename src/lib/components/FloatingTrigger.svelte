@@ -105,7 +105,7 @@
     const running = aggActive + aggQueued;
     if (running === 0 && aggCompleted === 0) return "Detecting text…";
     if (running > 0) {
-      return `${aggActive}+${aggQueued} · ${aggCompleted}/${aggDetected}`;
+      return `${aggActive} translating · ${aggQueued} queued`;
     }
     return `${aggCompleted}/${aggDetected} done`;
   }
@@ -189,17 +189,9 @@
   // a fixed viewport corner so it doesn't render at stale/zero coordinates from
   // a detached image. updatePosition() only runs for pinned targets; this covers
   // the queue-progress-only case.
+  // Anchored with CSS `right` in the markup: `left = innerWidth - 140` assumed a
+  // 140px pill and clipped the wider "Translating text…" pill off-screen.
   let aggOnly = $derived(pillVisible && !targetImg);
-  $effect(() => {
-    if (!aggOnly) return;
-    // Only write when the values actually differ. Assigning unconditionally
-    // re-read x/y inside the effect, which re-triggers it every run and blew
-    // past Svelte's update-depth limit (effect_update_depth_exceeded).
-    const targetX = window.innerWidth - 140;
-    const targetY = 20;
-    if (x !== targetX) x = targetX;
-    if (y !== targetY) y = targetY;
-  });
 
   // Cached reader container element — resolved lazily from the selector prop
   // so isPageLike doesn't call closest() on every candidate every mouseover.
@@ -276,10 +268,10 @@
     const renderedH = el.offsetHeight || el.clientHeight;
     const naturalW = "naturalWidth" in el ? el.naturalWidth : el.width;
     const naturalH = "naturalHeight" in el ? el.naturalHeight : el.height;
-    return (
-      (renderedW >= 260 && renderedH >= 260) ||
-      (naturalW >= 260 && naturalH >= 260)
-    );
+    // Judge by on-screen size once laid out: a hi-res cover rendered as a
+    // thumbnail has page-sized natural dimensions. Natural only before layout.
+    if (renderedW > 0) return renderedW >= 260 && renderedH >= 260;
+    return naturalW >= 260 && naturalH >= 260;
   }
 
   // Custom-element hosts owned by this extension. Hovers landing inside our
@@ -891,7 +883,7 @@
   <div
     role="presentation"
     class="lmt-floating-root fixed z-[999999] pointer-events-auto select-none transition-opacity duration-200 {isDraggingTrigger ? 'cursor-grabbing' : ''}"
-    style="top: {Math.max(8, y)}px; left: {Math.max(8, x)}px;"
+    style={aggOnly ? "top: 20px; right: 16px;" : `top: ${Math.max(8, y)}px; left: ${Math.max(8, x)}px;`}
     onmouseenter={() => { cursorInPill = true; cancelHide(); }}
     onmouseleave={() => { cursorInPill = false; scheduleHide(); }}
     onmousedown={(e) => e.stopPropagation()}

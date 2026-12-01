@@ -728,7 +728,12 @@ export default defineContentScript({
                         langGroup: debugCtx.langGroup,
                         langGroupFallback: resolveLangGroup(srcLang).fellBack,
                         bboxCount: bboxes.length,
-                        timing: { total: duration },
+                        timing: {
+                          total: duration,
+                          detect: lastDetectMs,
+                          ocr: resp.stages?.ocr?.ms,
+                          translate: resp.stages?.translate?.ms,
+                        },
 
                         ocrMinConfidence: debugCtx.ocrMinConfidence,
                         detectionMinConfidence: debugCtx.detectionMinConfidence,
@@ -785,8 +790,10 @@ export default defineContentScript({
                   const timing = {
                     total: duration,
                     detect: lastDetectMs,
-                    ocr: resp?.timing?.ocr,
-                    translate: resp?.timing?.translate,
+                    // Offscreen now reports stage times in `stages`; `timing` is
+                    // what the Debug panel line ("OCR: …s Translate: …s") reads.
+                    ocr: resp?.timing?.ocr ?? resp?.stages?.ocr?.ms,
+                    translate: resp?.timing?.translate ?? resp?.stages?.translate?.ms,
                   };
                   const backend = resp?.backend;
 
@@ -1221,6 +1228,30 @@ export default defineContentScript({
     // active rule's reader container so episode cards and nav chrome on list
     // pages never summon the pill.
     const pillRule = await resolveActiveSiteRule();
+
+    // Stop every queued/running page. Finished pages keep their translation;
+    // only in-progress overlays are closed so nothing keeps rendering.
+    const stopAllPages = () => {
+      autoTranslator.stopAll();
+      for (const [originalSrc, o] of Array.from(overlays)) {
+        if (o.wrapper.getAttribute("data-lmt-mode") !== "results") {
+          closeOverlayForSrc(originalSrc);
+        }
+      }
+    };
+    // Restart = stop the wedged run, then re-enqueue every page not yet done.
+    const restartAllPages = () => {
+      stopAllPages();
+      autoTranslator.restartAll();
+    };
+    // The bottom-right readout's always-visible Stop/Restart buttons (Sidebar)
+    // reach the queue through this event.
+    ctx.addEventListener(document, "lmt:queue-control", (e) => {
+      const action = (e as CustomEvent<string>).detail;
+      if (action === "stop") stopAllPages();
+      else if (action === "restart") restartAllPages();
+    });
+
     createShadowRootUi(ctx, {
       name: "lmt-floating-trigger",
       position: "inline",
@@ -1245,16 +1276,8 @@ export default defineContentScript({
             onRestartPage: (img: MangaTargetElement) => {
               autoTranslator.restart(img);
             },
-            onStopAll: () => {
-              autoTranslator.stopAll();
-              // Close every mounted overlay so nothing keeps rendering.
-              for (const originalSrc of Array.from(overlays.keys())) {
-                closeOverlayForSrc(originalSrc);
-              }
-            },
-            onRestartAll: () => {
-              autoTranslator.restartAll();
-            },
+            onStopAll: stopAllPages,
+            onRestartAll: restartAllPages,
             getOverlayMode: (img: MangaTargetElement) => {
               const raw = getTargetSource(img, true);
               const originalSrc = translatedSrcMap.get(srcKey(raw)) ?? raw;
