@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { TriangleAlert } from "lucide-svelte";
   import { DefaultConfig, resolveLangGroup } from "@/lib/configs";
   import { env } from "@/lib/env";
@@ -1254,15 +1255,23 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
       if (parent) {
         parent.style.zIndex = zVal;
       }
-      wrapper.dispatchEvent(
-        new CustomEvent("lmt:mode-change", { detail: { mode }, bubbles: true }),
-      );
-      wrapper.dispatchEvent(
-        new CustomEvent("lmt:progress", {
-          detail: { src: originalSrc, message: loadingMsg },
-          bubbles: true,
-        }),
-      );
+      // Untracked: listeners (the pill's handleProgress/trackStep) read and
+      // write their own $state synchronously inside this effect. Tracked, those
+      // reads became this effect's dependencies, and each write re-ran it —
+      // effect_update_depth_exceeded on long chapters.
+      const m = mode;
+      const msg = loadingMsg;
+      untrack(() => {
+        wrapper.dispatchEvent(
+          new CustomEvent("lmt:mode-change", { detail: { mode: m }, bubbles: true }),
+        );
+        wrapper.dispatchEvent(
+          new CustomEvent("lmt:progress", {
+            detail: { src: originalSrc, message: msg },
+            bubbles: true,
+          }),
+        );
+      });
     }
   });
 
