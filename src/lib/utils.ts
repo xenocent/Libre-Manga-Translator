@@ -212,10 +212,18 @@ export async function downloadArtifactHF(
       const modelBytes = new Uint8Array(
         await awaitWithAbort(response.arrayBuffer(), signal),
       );
+      // One session created at a time, app-wide. Parallel pages each create
+      // detector/OCR sessions; concurrent creates race ORT's one-time WASM init
+      // and throw "multiple calls to 'initWasm()' detected", which dropped those
+      // pages into the manual box editor. Only creation is serialized — runs
+      // stay parallel across subsystems.
+      const lockCreate = (sessionCreateLock ??= createRunLock("ort-session-create"));
       try {
-        const session = await ort.InferenceSession.create(modelBytes.slice().buffer, {
-          executionProviders: providers,
-        });
+        const session = await lockCreate(() =>
+          ort.InferenceSession.create(modelBytes.slice().buffer, {
+            executionProviders: providers,
+          }),
+        );
         if (signal?.aborted) {
           await session.release().catch(() => undefined);
           throwIfAborted(signal, "model session create");
@@ -230,9 +238,11 @@ export async function downloadArtifactHF(
         if (providers.includes("webgpu")) {
           console.warn(`[ort] WebGPU session creation failed for ${modelIdentifier}, falling back to WASM:`, err?.message);
           console.info(`[ort] ${modelIdentifier} → wasm (webgpu create failed)`);
-          const fallbackSession = await ort.InferenceSession.create(modelBytes.slice().buffer, {
-            executionProviders: ["wasm"],
-          });
+          const fallbackSession = await lockCreate(() =>
+            ort.InferenceSession.create(modelBytes.slice().buffer, {
+              executionProviders: ["wasm"],
+            }),
+          );
           if (signal?.aborted) {
             await fallbackSession.release().catch(() => undefined);
             throwIfAborted(signal, "WASM fallback session create");
@@ -639,6 +649,8 @@ export interface RunLock {
  * cannot stall an unrelated stage.
  */
 const ortTails = new Map<string, Promise<unknown>>();
+/** Global session-creation lock (lazy: `ortTails` must exist first). */
+let sessionCreateLock: RunLock | undefined;
 
 function tailFor(subsystem: string): Promise<unknown> {
   return ortTails.get(subsystem) ?? Promise.resolve();
