@@ -167,3 +167,43 @@ describe("createRunLock promise serialization & dead-letter handling", () => {
     expect(order).toContain("b");
   });
 });
+
+describe("createRunLock hold watchdog", () => {
+  let errSpy: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    errSpy = spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => errSpy.mockRestore());
+
+  it("a hung task stops blocking the tail after the hold limit; caller still gets its real result", async () => {
+    const lock = createRunLock("test-hung", "test-hung-tail", 30);
+    const hung = lock(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+      return "late";
+    });
+    const t0 = Date.now();
+    const next = await lock(async () => "next");
+    expect(next).toBe("next");
+    expect(Date.now() - t0).toBeLessThan(150);
+    expect(lock.getStuckCount()).toBe(1);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(String(errSpy.mock.calls[0][0])).toContain("[lock:test-hung]");
+    expect(await hung).toBe("late");
+    expect(errSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a task finishing before the limit does not trip the watchdog and FIFO holds", async () => {
+    const lock = createRunLock("test-fast", "test-fast-tail", 30);
+    const order: number[] = [];
+    const p1 = lock(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      order.push(1);
+    });
+    const p2 = lock(async () => void order.push(2));
+    await Promise.all([p1, p2]);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(order).toEqual([1, 2]);
+    expect(lock.getStuckCount()).toBe(0);
+    expect(errSpy).not.toHaveBeenCalled();
+  });
+});

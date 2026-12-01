@@ -222,6 +222,7 @@ export async function downloadArtifactHF(
       const lockCreate = (sessionCreateLock ??= createRunLock(
         "ort-session-create",
         "ort-session-create",
+        180_000, // big-model creation can legitimately take minutes
       ));
       try {
         const session = await lockCreate(() =>
@@ -633,6 +634,7 @@ export async function yieldToMain(): Promise<void> {
 export interface RunLock {
   <T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T>;
   getDeadLetterCount(): number;
+  getStuckCount(): number;
   reset(): void;
 }
 
@@ -672,6 +674,9 @@ function tailFor(subsystem: string): Promise<unknown> {
   return ortTails.get(subsystem) ?? Promise.resolve();
 }
 
+/** Max time one task may own the tail before the next may start. */
+export const LOCK_HOLD_MAX_MS = 90_000;
+
 /**
  * FIFO promise serializer with dead-letter isolation.
  * Prevents concurrent inference runs on non-reentrant ONNX sessions.
@@ -686,13 +691,18 @@ export function createRunLock(
   // are called from inside inference tasks (session creation) must pass its
   // own key or it deadlocks.
   tailKey = "ort-run",
+  holdMaxMs = LOCK_HOLD_MAX_MS,
 ): RunLock {
   let deadLetters = 0;
+  let stuck = 0;
 
   const lock = function runExclusive<T>(
     task: () => Promise<T>,
     signal?: AbortSignal,
   ): Promise<T> {
+    // Resolved by the watchdog; raced against the task so the tail can move on.
+    let fire!: () => void;
+    const watchdog = new Promise<void>((r) => (fire = r));
     // ponytail: unbounded queue; upgrade to bounded semaphore if memory spikes under burst.
     const run = () => {
       // A job whose deadline already fired must not START. ONNX Web offers no
@@ -707,13 +717,25 @@ export function createRunLock(
         deadlineStarters.delete(signal);
         start(); // first acquisition wins
       }
-      return task();
+      const t0 = Date.now();
+      // An ORT run cannot be aborted; a hung one must not own the tail forever.
+      const timer = setTimeout(() => {
+        stuck++;
+        console.error(
+          `[lock:${subsystem}] task still running after ${Math.round((Date.now() - t0) / 1000)}s — releasing the inference lock so other pages can proceed (the hung run continues in the background)`,
+        );
+        fire();
+      }, holdMaxMs);
+      const p = task();
+      const done = () => clearTimeout(timer);
+      p.then(done, done);
+      return p;
     };
     const tail = tailFor(tailKey);
     const result = tail.then(run, run);
     ortTails.set(
       tailKey,
-      result.catch((err) => {
+      Promise.race([result, watchdog]).catch((err) => {
         // Cancellation is an expected outcome of a bounded job, not a fault.
         if ((err as Error | undefined)?.name === "AbortError") return;
         deadLetters++;
@@ -724,9 +746,11 @@ export function createRunLock(
   } as RunLock;
 
   lock.getDeadLetterCount = () => deadLetters;
+  lock.getStuckCount = () => stuck;
   lock.reset = () => {
     ortTails.delete(tailKey);
     deadLetters = 0;
+    stuck = 0;
   };
 
   return lock;
