@@ -170,6 +170,18 @@ export class AutoTranslateQueue {
   }
 
   private stopped = new WeakSet<MangaTargetElement>();
+  // Pages whose detect/translate failed: same semantics as `stopped` (auto
+  // paths skip them) but stateOf reports "failed" + the message for the pill.
+  private failed = new WeakMap<MangaTargetElement, string>();
+
+  markFailed(img: MangaTargetElement, message: string) {
+    this.failed.set(img, message);
+    this.publish();
+  }
+
+  failureOf(img: MangaTargetElement): string | undefined {
+    return this.failed.get(img);
+  }
 
   enqueue(
     img: MangaTargetElement,
@@ -179,7 +191,7 @@ export class AutoTranslateQueue {
     if (!src) return;
     // A page the user stopped stays stopped until they start it (auto rescans,
     // observer and restartAll all come through here).
-    if (this.stopped.has(img)) return;
+    if (this.stopped.has(img) || this.failed.has(img)) return;
     const k = Registry.srcKeyOf(src);
     if (
       // Key-level guards: `k` is already derived, and srcKeyOf hashes, so the
@@ -428,11 +440,15 @@ export class AutoTranslateQueue {
   /** Manual start: lift the stopped mark, then queue normally. */
   start(img: MangaTargetElement, fn: (img: MangaTargetElement) => Promise<void>) {
     this.stopped.delete(img);
+    this.failed.delete(img);
     this.enqueue(img, fn);
   }
 
-  stateOf(img: MangaTargetElement): "running" | "queued" | "stopped" | "idle" {
+  stateOf(
+    img: MangaTargetElement,
+  ): "running" | "queued" | "stopped" | "failed" | "idle" {
     if (this.stopped.has(img)) return "stopped";
+    if (this.failed.has(img)) return "failed";
     if (this.queue.some((e) => e.img === img)) return "queued";
     const src = getTargetSource(img, true);
     if (src && this.inFlight.has(Registry.srcKeyOf(src))) return "running";
@@ -441,6 +457,7 @@ export class AutoTranslateQueue {
 
   restart(img: MangaTargetElement) {
     this.stopped.delete(img);
+    this.failed.delete(img);
     const src = getTargetSource(img, true);
     if (!src) return;
     const k = Registry.srcKeyOf(src);
@@ -595,6 +612,14 @@ export class AutoTranslateOrchestrator {
 
   pageState(img: MangaTargetElement) {
     return this.queue.stateOf(img);
+  }
+
+  markPageFailed(img: MangaTargetElement, message: string) {
+    this.queue.markFailed(img, message);
+  }
+
+  pageError(img: MangaTargetElement) {
+    return this.queue.failureOf(img);
   }
 
   /** Per-page controls exposed to the pill hover menu. */

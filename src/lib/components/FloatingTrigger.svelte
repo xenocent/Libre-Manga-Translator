@@ -13,6 +13,7 @@
     onStopAll,
     onRestartAll,
     getPageState,
+    getPageError,
     getOverlayMode,
     getOverlayProgress,
     isSameSource,
@@ -24,7 +25,8 @@
     onRestartPage?: (img: MangaTargetElement) => void;
     onStopAll?: () => void;
     onRestartAll?: () => void;
-    getPageState?: (img: MangaTargetElement) => "running" | "queued" | "stopped" | "idle";
+    getPageState?: (img: MangaTargetElement) => "running" | "queued" | "stopped" | "failed" | "idle";
+    getPageError?: (img: MangaTargetElement) => string | undefined;
     getOverlayMode?: (img: MangaTargetElement) => "idle" | "translating" | "translated";
     getOverlayProgress?: (img: MangaTargetElement) => string;
     isSameSource?: (img: MangaTargetElement, src: string) => boolean;
@@ -77,7 +79,7 @@
 
   // Per-page queue state of the pinned page. Refreshed from handlers only
   // (adoptMode, queue-progress, stop/start) — never from an $effect.
-  let pageState = $state<"running" | "queued" | "stopped" | "idle">("idle");
+  let pageState = $state<"running" | "queued" | "stopped" | "failed" | "idle">("idle");
   function refreshPageState() {
     pageState = targetImg ? (getPageState?.(targetImg) ?? "idle") : "idle";
   }
@@ -192,7 +194,8 @@
   // Per-page queue state wins over the aggregate readout for the pinned page.
   let pageQueued = $derived(targetImg !== null && pageState === "queued");
   let pageStopped = $derived(targetImg !== null && pageState === "stopped");
-  let showRunning = $derived(!pageQueued && !pageStopped && (status === "translating" || pillRunning));
+  let pageFailed = $derived(targetImg !== null && pageState === "failed");
+  let showRunning = $derived(!pageQueued && !pageStopped && !pageFailed && (status === "translating" || pillRunning));
   let showStop = $derived(targetImg !== null && (pageQueued || (showRunning && status === "translating")));
 
   let stepBarVisible = $derived(status === "translating" && targetImg !== null && !pageQueued && !pageStopped);
@@ -896,7 +899,7 @@
   function handleTriggerClick(e: MouseEvent) {
     e.stopPropagation();
     e.preventDefault();
-    if ((status === "idle" || pageState === "stopped") && pageState !== "queued" && targetImg && document.body.contains(targetImg)) {
+    if ((status === "idle" || pageState === "stopped" || pageState === "failed") && pageState !== "queued" && targetImg && document.body.contains(targetImg)) {
       status = "translating";
       progressText = "Detecting text…";
       autoImg = targetImg;
@@ -941,7 +944,7 @@
         type="button"
         onclick={handleTriggerClick}
         class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tracking-wide transition-all cursor-pointer {(showRunning || pageQueued) ? 'text-[var(--accent-cyan)] cursor-wait' : 'text-[var(--text-primary)] hover:text-[var(--accent-amber)] hover:shadow-[0_0_12px_var(--accent-amber-glow)]'}"
-        title={pageQueued ? 'Queued' : showRunning ? pillText : pageStopped ? 'Stopped — click to start' : 'Translate manga image'}
+        title={pageQueued ? 'Queued' : showRunning ? pillText : pageStopped ? 'Stopped — click to start' : pageFailed ? (targetImg && getPageError?.(targetImg)) || 'Failed — click to retry' : 'Translate manga image'}
       >
         {#if pageQueued}
           <Hourglass size={13} class="text-[var(--text-muted)]" />
@@ -951,7 +954,7 @@
           <span class="text-[11px] animate-pulse">{pillText}</span>
         {:else}
           <Sparkles size={13} class="text-[var(--accent-amber)]" />
-          <span class="text-[11px]">{pageStopped ? "Stopped" : "Translate"}</span>
+          <span class="text-[11px]">{pageStopped ? "Stopped" : pageFailed ? "Failed — click to retry" : "Translate"}</span>
         {/if}
       </button>
 

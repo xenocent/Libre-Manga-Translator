@@ -91,12 +91,17 @@ describe("detector preprocessing contracts", () => {
     );
     expect(detection).toMatch(/loadDetectionSession\(requestedModel,\s*signal\)/);
     expect(detection).toMatch(
-      /runRtDetrDetection\(session,\s*imageSrc,\s*minConfidence,\s*signal\)/,
+      /runRtDetrDetection\(session,\s*bitmap,\s*minConfidence,\s*signal\)/,
     );
     expect(detection).toMatch(
-      /runComicTextDetection\(session,\s*imageSrc,\s*minConfidence,\s*signal\)/,
+      /runComicTextDetection\(\s*session,\s*imageSrc,\s*bitmap,\s*minConfidence,\s*signal,?\s*\)/,
     );
-    expect(rtdetr).toMatch(/fetchAsImageBitmap\(imageSrc,\s*signal\)/);
-    expect(comictext).toMatch(/fetchAsImageBitmap\(imageSrc,\s*signal\)/);
+    expect(detection).toMatch(/fetchAsImageBitmap\(/);
+    expect(rtdetr).not.toMatch(/fetchAsImageBitmap\(/);
+    expect(comictext).not.toMatch(/fetchAsImageBitmap\(/);
+    expect(detection.indexOf("fetchBitmapBounded(imageSrc")).toBeLessThan(
+      detection.indexOf("runExclusive(async"),
+    );
+    expect(detection).toMatch(/Image download timed out \(20s\)/);
   });
 });

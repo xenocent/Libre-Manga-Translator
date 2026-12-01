@@ -1,5 +1,5 @@
 import * as ort from "onnxruntime-web/all";
-import { createRunLock, downloadArtifactFromUrl, downloadArtifactHF, yieldToMain } from "../utils";
+import { createRunLock, fetchAsImageBitmap, downloadArtifactFromUrl, downloadArtifactHF, yieldToMain } from "../utils";
 import { DefaultConfig, normalizeDetectionModel } from "../configs";
 import { gpuEnabledFor } from "../gpu-runtime";
 import { runRtDetrDetection } from "./rtdetr";
@@ -54,6 +54,26 @@ export async function releaseDetection(): Promise<void> {
   }
 }
 
+export const IMAGE_DOWNLOAD_TIMEOUT_MS = 20_000;
+
+export async function fetchBitmapBounded(
+  imageSrc: string,
+  signal?: AbortSignal,
+): Promise<ImageBitmap> {
+  const timeout = AbortSignal.timeout(IMAGE_DOWNLOAD_TIMEOUT_MS);
+  try {
+    return await fetchAsImageBitmap(
+      imageSrc,
+      signal ? AbortSignal.any([signal, timeout]) : timeout,
+    );
+  } catch (error) {
+    if (timeout.aborted && !signal?.aborted) {
+      throw new Error("Image download timed out (20s)");
+    }
+    throw error;
+  }
+}
+
 export async function detectTextBubble(
   imageSrc: string,
   minConfidence: number = DefaultConfig.detectionMinConfidence,
@@ -63,6 +83,11 @@ export async function detectTextBubble(
   // Defensive: ensure valid detection model id at the gate.
   requestedModel = normalizeDetectionModel(requestedModel);
 
+  // Download the page BEFORE taking the global model lock so a slow CDN can't
+  // stall other pages' model runs. The job deadline only starts at lock
+  // acquisition, so bound the download separately.
+  const bitmap = await fetchBitmapBounded(imageSrc, signal);
+  try {
   const result = await runExclusive(async () => {
     if (session && currentModelName !== requestedModel) {
       try {
@@ -89,9 +114,9 @@ export async function detectTextBubble(
 
     if (requestedModel === "comic-bubble") {
       clearSegmentation();
-      return await runRtDetrDetection(session, imageSrc, minConfidence, signal);
+      return await runRtDetrDetection(session, bitmap, minConfidence, signal);
     } else if (requestedModel === "comic-text-detector") {
-      return await runComicTextDetection(session, imageSrc, minConfidence, signal);
+      return await runComicTextDetection(session, imageSrc, bitmap, minConfidence, signal);
     } else {
       throw new Error(UNKNOWN_DETECTION_MODEL_MESSAGE(requestedModel));
     }
@@ -99,4 +124,7 @@ export async function detectTextBubble(
 
   await yieldToMain();
   return result;
+  } finally {
+    bitmap.close(); // idempotent; run functions also close on their own
+  }
 }

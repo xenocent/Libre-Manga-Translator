@@ -338,6 +338,29 @@
     }
   }
 
+  // True once the manual box editor was offered; translate-stage failures then
+  // keep the editor (the user's boxes are at stake) instead of closing.
+  let hadEditor = false;
+
+  // Auto / skip-refining pages have no one at the editor: report the failure
+  // (the queue stops auto-retrying it), then close so the original shows.
+  async function failAutoPage(message: string): Promise<boolean> {
+    const [skip, auto] = await Promise.all([
+      storage.getItem<boolean>("sync:skip-bbox-refining"),
+      storage.getItem<boolean>("sync:auto-translate"),
+    ]);
+    if (!skip && !auto) return false;
+    wrapper.dispatchEvent(
+      new CustomEvent("lmt:page-error", {
+        bubbles: true,
+        detail: { src: originalSrc, message },
+      }),
+    );
+    Registry.markIdle(originalSrc);
+    onClose();
+    return true;
+  }
+
   async function handleErrorDismiss() {
     errorMsg = "";
     const skip =
@@ -523,12 +546,15 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
         isManuallySorted,
       );
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!hadEditor && (await failAutoPage(message))) return;
       mode = "refining";
-      showError(err instanceof Error ? err.message : String(err));
+      showError(message);
       Registry.markIdle(originalSrc);
       return;
     }
     if (typeof result === "object" && "error" in result) {
+      if (!hadEditor && (await failAutoPage(result.error))) return;
       mode = "refining";
       showError(result.error);
       Registry.markIdle(originalSrc);
@@ -562,6 +588,7 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
         $state.snapshot(bboxes),
       );
     } catch (err) {
+      if (!hadEditor && (await failAutoPage((err as Error).message))) return;
       mode = "refining";
       showError((err as Error).message);
       Registry.markIdle(originalSrc);
@@ -889,6 +916,8 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
       // it. Leaving it here pinned the pill to "translating" over a page that
       // would never advance, so the reader saw an endless spinner and could not
       // retry — the queue treats pending overlays as already claimed.
+      if (await failAutoPage(rawBboxes?.error ?? "Detection failed")) return;
+      hadEditor = true;
       mode = "refining";
       showError(rawBboxes?.error);
       Registry.markIdle(originalSrc);
@@ -945,6 +974,7 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
       if (skipStage && bboxes.length > 0) {
         await executeTranslation();
       } else {
+        hadEditor = true;
         mode = "refining";
         Registry.markIdle(originalSrc);
       }

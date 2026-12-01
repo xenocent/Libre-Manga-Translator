@@ -1,5 +1,5 @@
 import * as ort from "onnxruntime-web/all";
-import { fetchAsImageBitmap, yieldToMain } from "../utils";
+import { yieldToMain } from "../utils";
 import { scalingImage, restoreBoundingBox, containmentNMS } from "./utils";
 import { refineDetections } from "./boxes";
 import {
@@ -154,11 +154,11 @@ async function runComicTextSingle(
 export async function runComicTextDetection(
   session: ort.InferenceSession,
   imageSrc: string,
+  bitmap: ImageBitmap,
   minConfidence = 0.4,
   signal?: AbortSignal,
 ): Promise<Bbox[]> {
   signal?.throwIfAborted();
-  const bitmap = await fetchAsImageBitmap(imageSrc, signal);
   const origWidth = bitmap.width;
   const origHeight = bitmap.height;
 

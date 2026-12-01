@@ -1166,6 +1166,11 @@ export default defineContentScript({
           },
         }).then((ui) => {
           overlays.set(originalSrc, { ui, wrapper });
+          wrapper.addEventListener("lmt:page-error", (e) => {
+            const message =
+              (e as CustomEvent<{ message?: string }>).detail?.message ?? "Failed";
+            autoTranslator.markPageFailed(imgElement as MangaTargetElement, message);
+          });
           ui.mount();
           recordTimeline("pipeline", "overlay mounted", {
             page: srcKey(originalSrc).slice(0, 20),
@@ -1262,6 +1267,7 @@ export default defineContentScript({
               autoTranslator.stopPage(img);
             },
             getPageState: (img: MangaTargetElement) => autoTranslator.pageState(img),
+            getPageError: (img: MangaTargetElement) => autoTranslator.pageError(img),
             onRestartPage: (img: MangaTargetElement) => {
               autoTranslator.restart(img);
             },
