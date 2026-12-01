@@ -489,6 +489,15 @@ export class AutoTranslateOrchestrator {
   private pageRescanTimer: ReturnType<typeof setTimeout> | null = null;
   /** Host decisions; `null` until the first read lands. */
   private scopeState: AutoScopeState | null = null;
+  /**
+   * Which backend the offscreen document runs on, looked up once per page load.
+   * CPU (wasm) inference is slow enough that parallel pages only fight over one
+   * core, so it forces the cap to 1. Errors resolve to "unknown" (normal caps).
+   */
+  private backendReady: Promise<"webgpu" | "wasm" | "unknown"> = browser.runtime
+    .sendMessage({ type: "GPU_STATUS" })
+    .then((r: any) => (r?.backend === "wasm" || r?.backend === "webgpu" ? r.backend : "unknown"))
+    .catch(() => "unknown");
 
   private scheduleReaderRescan = (event: Event) => {
     if (!this.isEnabled) return;
@@ -665,7 +674,11 @@ export class AutoTranslateOrchestrator {
       storage.getItem<number>("sync:auto-translate-concurrency"),
     ]);
     this.queue.setConcurrency(
-      enabled ? (slider ?? DefaultConfig.autoTranslateConcurrency) : MANUAL_CONCURRENCY,
+      (await this.backendReady) === "wasm"
+        ? 1
+        : enabled
+          ? (slider ?? DefaultConfig.autoTranslateConcurrency)
+          : MANUAL_CONCURRENCY,
     );
   }
 

@@ -467,6 +467,16 @@ export default defineBackground(() => {
       return true;
     }
 
+    // Cheap capability probe: not inference, so it bypasses the backend slot.
+    if (msg.type === "GPU_STATUS") {
+      const task = async () => {
+        await ensureOffscreen();
+        return browser.runtime.sendMessage({ type: "OFFSCREEN_GPU_STATUS" });
+      };
+      keepAliveWhile(task().then(respond).catch(() => respond({ backend: "unknown" })));
+      return true;
+    }
+
     // Forwarding heavy inference to the offscreen document.
     // Serialized through the unified backend semaphore: queued jobs wait
     // for a slot BEFORE the execution timeout starts, so queue wait never

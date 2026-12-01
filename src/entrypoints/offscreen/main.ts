@@ -705,6 +705,13 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "OFFSCREEN_GPU_STATUS") {
+    detectBackend()
+      .then((backend) => sendResponse({ backend }))
+      .catch(() => sendResponse({ backend: "unknown" }));
+    return true;
+  }
+
   if (msg.type === "OFFSCREEN_CHECK_WEBGPU_SUPPORT") {
     ensureWasmPaths();
     checkWebGPUHighPerf()

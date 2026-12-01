@@ -59,6 +59,13 @@ import { onDestroy } from "svelte";
   // widget printed `active / (active+queued) / completed / detected` with no
   // labels — `0/0/21/25` was unreadable.
   let readoutHover = $state(false);
+  // CPU-only machine: no WebGPU adapter, every ONNX model runs on WASM. Warn so
+  // slow pages are explained instead of looking stuck.
+  let cpuMode = $state(false);
+  browser.runtime
+    .sendMessage({ type: "GPU_STATUS" })
+    .then((r: any) => (cpuMode = r?.backend === "wasm"))
+    .catch(() => {});
   const qRunning = $derived(queue.active + queue.queued);
   const qPct = $derived(
     queue.detected > 0 ? Math.round((queue.completed / queue.detected) * 100) : 0,
@@ -520,6 +527,11 @@ import { onDestroy } from "svelte";
             </div>
           {/if}
         </div>
+      {/if}
+      {#if cpuMode}
+        <span class="text-[10px] text-[var(--accent-amber)] whitespace-nowrap">
+          CPU mode — GPU unavailable, slow
+        </span>
       {/if}
     </div>
   {/if}
