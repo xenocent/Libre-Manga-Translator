@@ -384,8 +384,8 @@ async function fallbackLamaToWasm(): Promise<boolean> {
   if (sessionWasmFallback) return !!session;
   sessionWasmFallback = true;
   console.warn("[inpaint] LaMa WebGPU run failed, rebuilding session on WASM");
-  await releaseLama();
-  session = null;
+  // Already inside the lock: the locked release variant would wait for itself.
+  await releaseLamaUnlocked();
   loadPromise = (async () => {
     try {
       session = await downloadArtifactHF(
@@ -407,19 +407,21 @@ async function fallbackLamaToWasm(): Promise<boolean> {
   return !!session;
 }
 
-export async function releaseLama(): Promise<void> {
+async function releaseLamaUnlocked(): Promise<void> {
   const dying = session;
   if (!dying) return;
+  try {
+    await dying.release();
+  } catch (e) {
+    console.warn("LMT: error releasing LaMa session:", e);
+  }
+  session = null;
+}
+
+export async function releaseLama(): Promise<void> {
   // Released through the same tail as the runs: freeing a session while
   // another page's tile is mid-run is how a run ends up never settling.
-  await runExclusive(async () => {
-    try {
-      await dying.release();
-    } catch (e) {
-      console.warn("LMT: error releasing LaMa session:", e);
-    }
-  });
-  session = null;
+  await runExclusive(() => releaseLamaUnlocked());
 }
 
 /** Compute 1-D tile origins along an axis spanning extent from start. */

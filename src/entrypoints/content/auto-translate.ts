@@ -490,14 +490,22 @@ export class AutoTranslateOrchestrator {
   /** Host decisions; `null` until the first read lands. */
   private scopeState: AutoScopeState | null = null;
   /**
-   * Which backend the offscreen document runs on, looked up once per page load.
-   * CPU (wasm) inference is slow enough that parallel pages only fight over one
-   * core, so it forces the cap to 1. Errors resolve to "unknown" (normal caps).
+   * Which backend the offscreen document runs on. Created lazily on first use:
+   * probing up front made the background spin up the heavy offscreen document on
+   * every tab, including ones that never translate a page. Errors resolve to
+   * "unknown" (normal caps).
    */
-  private backendReady: Promise<"webgpu" | "wasm" | "unknown"> = browser.runtime
-    .sendMessage({ type: "GPU_STATUS" })
-    .then((r: any) => (r?.backend === "wasm" || r?.backend === "webgpu" ? r.backend : "unknown"))
-    .catch(() => "unknown");
+  private backendReady: Promise<"webgpu" | "wasm" | "unknown"> | null = null;
+
+  private probeBackend(): Promise<"webgpu" | "wasm" | "unknown"> {
+    if (!this.backendReady) {
+      this.backendReady = browser.runtime
+        .sendMessage({ type: "GPU_STATUS" })
+        .then((r: any) => (r?.backend === "wasm" || r?.backend === "webgpu" ? r.backend : "unknown"))
+        .catch(() => "unknown");
+    }
+    return this.backendReady;
+  }
 
   private scheduleReaderRescan = (event: Event) => {
     if (!this.isEnabled) return;
@@ -673,8 +681,12 @@ export class AutoTranslateOrchestrator {
       storage.getItem<boolean>("sync:auto-translate"),
       storage.getItem<number>("sync:auto-translate-concurrency"),
     ]);
+    // Only the enabled path cares about the backend: manual mode's cap is a
+    // fixed 3 regardless, so don't probe (and so don't build the offscreen doc)
+    // just to ignore the answer.
+    const backend = enabled ? await this.probeBackend() : null;
     this.queue.setConcurrency(
-      (await this.backendReady) === "wasm"
+      backend === "wasm"
         ? 1
         : enabled
           ? (slider ?? DefaultConfig.autoTranslateConcurrency)

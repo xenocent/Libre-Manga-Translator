@@ -29,7 +29,7 @@ describe("resolveJobTimeout", () => {
       resolveJobTimeout({ type: "TRANSLATE_IMAGE", mode: "api", boxes: 2 }),
     ).toBe(base);
 
-    // Dense page: the per-box term wins (a 40-box page gets 600s).
+    // Dense page: the per-box term wins (a 40-box page gets 800s).
     const dense = resolveJobTimeout({
       type: "TRANSLATE_IMAGE",
       mode: "api",

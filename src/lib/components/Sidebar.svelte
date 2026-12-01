@@ -60,12 +60,20 @@ import { onDestroy } from "svelte";
   // labels — `0/0/21/25` was unreadable.
   let readoutHover = $state(false);
   // CPU-only machine: no WebGPU adapter, every ONNX model runs on WASM. Warn so
-  // slow pages are explained instead of looking stuck.
+  // slow pages are explained instead of looking stuck. Probed lazily — only when
+  // the HUD is shown — so inactive tabs never spin up the heavy offscreen doc.
   let cpuMode = $state(false);
-  browser.runtime
-    .sendMessage({ type: "GPU_STATUS" })
-    .then((r: any) => (cpuMode = r?.backend === "wasm"))
-    .catch(() => {});
+  let gpuProbed = false;
+  $effect(() => {
+    // Reads only the HUD store; cpuMode is written asynchronously and must not
+    // be read here or the effect would re-run off its own write.
+    if (!$hudEnabledStore || gpuProbed) return;
+    gpuProbed = true;
+    browser.runtime
+      .sendMessage({ type: "GPU_STATUS" })
+      .then((r: any) => (cpuMode = r?.backend === "wasm"))
+      .catch(() => {});
+  });
   const qRunning = $derived(queue.active + queue.queued);
   const qPct = $derived(
     queue.detected > 0 ? Math.round((queue.completed / queue.detected) * 100) : 0,

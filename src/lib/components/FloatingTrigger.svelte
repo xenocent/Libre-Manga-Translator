@@ -57,6 +57,9 @@
   // auto-queue). Hover takes over while hovering; pointer-leave snaps back.
   let autoImg = $state<MangaTargetElement | null>(null);
   let hoverImg = $state<MangaTargetElement | null>(null);
+  // True when the only pinned page is the pipeline-active one (not hovered) and
+  // it has scrolled out of view — refreshed from the scroll/position paths below.
+  let autoOffscreen = $state(false);
 
   let dragOffset = $state<{ x: number; y: number } | null>(null);
   let isDraggingTrigger = $state(false);
@@ -130,11 +133,21 @@
   }
 
   let pillRunning = $derived(status === "translating" || aggActive + aggQueued > 0);
+  // The page the pill renders per-page chrome for. When the only pinned page is
+  // the pipeline-active one (not hovered) and it has scrolled off-screen, drop it
+  // from display so the pill behaves as if nothing is pinned — otherwise
+  // updatePosition anchored it at the off-screen page's coordinates and the pill
+  // vanished or jumped.
+  let displayTarget = $derived(
+    targetImg && !(autoOffscreen && targetImg === autoImg && hoverImg !== targetImg)
+      ? targetImg
+      : null,
+  );
   // A pinned page (hovered or clicked) ALWAYS shows its own stage, never the
   // dense queue numbers. Previous version only showed per-page when `status ===
   // "translating"`, but `adoptMode`/`settleTarget` flips status back to "idle"
   // during the mount gap, leaking `2+4 · 4/17` onto a page you're reading.
-  let pillText = $derived(targetImg ? progressText : aggregateText());
+  let pillText = $derived(displayTarget ? progressText : aggregateText());
 
   // Pipeline step tracking. Derive the step index from `progressText` (the
   // overlay emits these exact strings) and record when each step was entered so
@@ -192,13 +205,13 @@
   }
 
   // Per-page queue state wins over the aggregate readout for the pinned page.
-  let pageQueued = $derived(targetImg !== null && pageState === "queued");
-  let pageStopped = $derived(targetImg !== null && pageState === "stopped");
-  let pageFailed = $derived(targetImg !== null && pageState === "failed");
+  let pageQueued = $derived(displayTarget !== null && pageState === "queued");
+  let pageStopped = $derived(displayTarget !== null && pageState === "stopped");
+  let pageFailed = $derived(displayTarget !== null && pageState === "failed");
   let showRunning = $derived(!pageQueued && !pageStopped && !pageFailed && (status === "translating" || pillRunning));
-  let showStop = $derived(targetImg !== null && (pageQueued || (showRunning && status === "translating")));
+  let showStop = $derived(displayTarget !== null && (pageQueued || (showRunning && status === "translating")));
 
-  let stepBarVisible = $derived(status === "translating" && targetImg !== null && !pageQueued && !pageStopped);
+  let stepBarVisible = $derived(status === "translating" && displayTarget !== null && !pageQueued && !pageStopped);
   let stepBarHover = $state(false);
   // The pill stays up while the chapter pipeline runs, even if the pinned page
   // scrolls off-screen. Previously `handleScrollRaw` set visible=false the moment
@@ -217,7 +230,7 @@
   // the queue-progress-only case.
   // Anchored with CSS `right` in the markup: `left = innerWidth - 140` assumed a
   // 140px pill and clipped the wider "Translating text…" pill off-screen.
-  let aggOnly = $derived(pillVisible && !targetImg);
+  let aggOnly = $derived(pillVisible && !displayTarget);
 
   // Cached reader container element — resolved lazily from the selector prop
   // so isPageLike doesn't call closest() on every candidate every mouseover.
@@ -522,6 +535,13 @@
   }
 
   function updatePosition() {
+    // An auto-pinned page scrolled off-screen must not receive coordinates (they
+    // sit outside the viewport); render the aggregate pill instead.
+    if (targetImg && targetImg === autoImg && hoverImg !== targetImg && !isInViewport(targetImg)) {
+      autoOffscreen = true;
+      return;
+    }
+    autoOffscreen = false;
     if (visible && targetImg && document.body.contains(targetImg)) {
       if (dragOffset) {
         x = dragOffset.x;
@@ -742,11 +762,16 @@
           targetImg = null;
           return;
         }
+        // Recompute the off-screen pin through updatePosition: an auto page
+        // scrolled away flips to aggregate display instead of hiding outright,
+        // so the running pill stays on-screen and tracks the queue.
         if (isInViewport(targetImg)) {
           if (hoverImg === targetImg || autoImg === targetImg) {
             visible = true;
             updatePosition();
           }
+        } else if (targetImg === autoImg && hoverImg !== targetImg) {
+          updatePosition();
         } else {
           visible = false;
           if (targetImg !== autoImg && hoverImg !== targetImg) targetImg = null;
@@ -899,11 +924,11 @@
   function handleTriggerClick(e: MouseEvent) {
     e.stopPropagation();
     e.preventDefault();
-    if ((status === "idle" || pageState === "stopped" || pageState === "failed") && pageState !== "queued" && targetImg && document.body.contains(targetImg)) {
+    if ((status === "idle" || pageState === "stopped" || pageState === "failed") && pageState !== "queued" && displayTarget && document.body.contains(displayTarget)) {
       status = "translating";
       progressText = "Detecting text…";
-      autoImg = targetImg;
-      onTranslate?.(targetImg);
+      autoImg = displayTarget;
+      onTranslate?.(displayTarget);
       refreshPageState();
     }
   }
