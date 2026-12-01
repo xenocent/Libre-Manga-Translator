@@ -78,29 +78,36 @@ describe("createRunLock promise serialization & dead-letter handling", () => {
     expect(lock.getDeadLetterCount()).toBe(0);
   });
 
-  it("runs different subsystems concurrently (no cross-subsystem blocking)", async () => {
-    const detection = createRunLock("test-parallel-detection");
-    const ocr = createRunLock("test-parallel-ocr");
+  it("serializes different subsystems by default (shared inference tail)", async () => {
+    // ORT's WebGPU backend is global: page B's detection overlapping page A's
+    // OCR threw "Session already started" live once pages ran in parallel.
+    const detection = createRunLock("test-shared-detection", "test-shared");
+    const ocr = createRunLock("test-shared-ocr", "test-shared");
     const order: string[] = [];
 
-    // A slow detection job must not hold back an OCR job on a different
-    // subsystem. Previously one shared tail serialized every stage.
     const det = detection(async () => {
       await new Promise((r) => setTimeout(r, 30));
       order.push("detect");
-      return "d";
     });
     const ocrJob = ocr(async () => {
       order.push("ocr");
-      return "o";
     });
 
-    const [d, o] = await Promise.all([det, ocrJob]);
-    expect(d).toBe("d");
-    expect(o).toBe("o");
-    // OCR finished before the slow detection job, proving the tails are
-    // independent.
-    expect(order).toEqual(["ocr", "detect"]);
+    await Promise.all([det, ocrJob]);
+    expect(order).toEqual(["detect", "ocr"]);
+  });
+
+  it("an explicit separate tail key runs concurrently (session-create lock)", async () => {
+    const inference = createRunLock("test-infer", "test-tail-infer");
+    const create = createRunLock("test-create", "test-tail-create");
+    const order: string[] = [];
+
+    // A create called from inside an inference task must not wait behind it.
+    await inference(async () => {
+      await create(async () => order.push("create"));
+      order.push("infer");
+    });
+    expect(order).toEqual(["create", "infer"]);
   });
 
   it("still serializes two runs of the same subsystem", async () => {
@@ -119,9 +126,9 @@ describe("createRunLock promise serialization & dead-letter handling", () => {
     expect(order).toEqual([1, 2]);
   });
 
-  it("reset on one subsystem does not clear another subsystem's tail", async () => {
-    const a = createRunLock("test-reset-a");
-    const b = createRunLock("test-reset-b");
+  it("reset on one tail does not clear another tail", async () => {
+    const a = createRunLock("test-reset-a", "test-reset-tail-a");
+    const b = createRunLock("test-reset-b", "test-reset-tail-b");
     const order: string[] = [];
 
     const aRun = a(async () => {

@@ -40,7 +40,10 @@ export const SLOT_MAX_MS = 15 * 60_000;
  * "why is nothing translating here?" had no answer without this.
  */
 function markAutoState(state: string): void {
-  document.documentElement.dataset.lmtAuto = `${state} @${Math.round(performance.now() / 1000)}s`;
+  const entry = `${state} @${Math.round(performance.now() / 1000)}s`;
+  // Keep the last few, newest first: a later scan must not hide how it started.
+  const prev = (document.documentElement.dataset.lmtAuto ?? "").split(" | ").filter(Boolean);
+  document.documentElement.dataset.lmtAuto = [entry, ...prev].slice(0, 6).join(" | ");
 }
 
 export class AutoTranslateQueue {
@@ -878,14 +881,16 @@ export class AutoTranslateOrchestrator {
     if (!this.isEnabled) return;
 
     if (this.activeRule?.imageSelector) {
-      const matchingImgs = queryScopedTargets(
+      const raw = queryScopedTargets(
         document,
         this.activeRule.containerSelector,
         this.activeRule.imageSelector,
-      ).filter(
+      );
+      const matchingImgs = raw.filter(
         (img): img is MangaTargetElement =>
           img instanceof HTMLImageElement || img instanceof HTMLCanvasElement,
       );
+      markAutoState(`query raw=${raw.length} roots=${document.querySelectorAll(this.activeRule.containerSelector ?? "body").length}`);
       matchingImgs.forEach((img) =>
         this.observeImageWithRefresh(
           img,
@@ -919,6 +924,8 @@ export class AutoTranslateOrchestrator {
       );
     });
     Registry.setDetectedCount(qualifying);
-    markAutoState(`scan fallback qualifying=${qualifying}`);
+    markAutoState(
+      `scan fallback rule=${this.activeRule?.id ?? "none"} sel=${this.activeRule?.imageSelector ?? "-"} qualifying=${qualifying}`,
+    );
   }
 }

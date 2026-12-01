@@ -217,7 +217,12 @@ export async function downloadArtifactHF(
       // and throw "multiple calls to 'initWasm()' detected", which dropped those
       // pages into the manual box editor. Only creation is serialized — runs
       // stay parallel across subsystems.
-      const lockCreate = (sessionCreateLock ??= createRunLock("ort-session-create"));
+      // Own tail: creation runs inside inference tasks (lazy model load), so
+      // sharing the inference tail would deadlock.
+      const lockCreate = (sessionCreateLock ??= createRunLock(
+        "ort-session-create",
+        "ort-session-create",
+      ));
       try {
         const session = await lockCreate(() =>
           ort.InferenceSession.create(modelBytes.slice().buffer, {
@@ -640,10 +645,10 @@ export interface RunLock {
  * different models (detection, OCR, gate, LaMa) are independent sessions and
  * can run concurrently, while two runs of the *same* session must serialize.
  *
- * Each subsystem therefore gets its own tail. The map key is the subsystem
- * name passed to `createRunLock`, so `detection` and `paddle-ocr` no longer
- * block each other — a detect job and an OCR job proceed in parallel — while
- * two detections still queue behind one another on the same detector session.
+ * In practice the WebGPU (JSEP) backend is shared by every session and is not
+ * reentrant ("Session already started"), so all inference locks now share one
+ * tail (`createRunLock`'s `tailKey`). Parallel pages still overlap their
+ * network/LLM work; only on-device model runs take turns.
  *
  * `reset()` on any lock clears only that subsystem's tail, so a recovery hook
  * cannot stall an unrelated stage.
@@ -661,7 +666,16 @@ function tailFor(subsystem: string): Promise<unknown> {
  * Prevents concurrent inference runs on non-reentrant ONNX sessions.
  * One task rejection never breaks or stalls subsequent tasks in chain.
  */
-export function createRunLock(subsystem = "core"): RunLock {
+export function createRunLock(
+  subsystem = "core",
+  // All inference shares ONE tail. ORT's WebGPU (JSEP) backend is global and
+  // throws "Session already started" when any two sessions run at once — the
+  // per-model tails above let page B's detection overlap page A's OCR once
+  // pages ran in parallel. `subsystem` stays for logs; a lock whose tasks
+  // are called from inside inference tasks (session creation) must pass its
+  // own key or it deadlocks.
+  tailKey = "ort-run",
+): RunLock {
   let deadLetters = 0;
 
   const lock = function runExclusive<T>(
@@ -679,10 +693,10 @@ export function createRunLock(subsystem = "core"): RunLock {
       }
       return task();
     };
-    const tail = tailFor(subsystem);
+    const tail = tailFor(tailKey);
     const result = tail.then(run, run);
     ortTails.set(
-      subsystem,
+      tailKey,
       result.catch((err) => {
         // Cancellation is an expected outcome of a bounded job, not a fault.
         if ((err as Error | undefined)?.name === "AbortError") return;
@@ -695,7 +709,7 @@ export function createRunLock(subsystem = "core"): RunLock {
 
   lock.getDeadLetterCount = () => deadLetters;
   lock.reset = () => {
-    ortTails.delete(subsystem);
+    ortTails.delete(tailKey);
     deadLetters = 0;
   };
 

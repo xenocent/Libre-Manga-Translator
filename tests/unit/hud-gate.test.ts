@@ -1,41 +1,34 @@
 import { describe, expect, it } from "bun:test";
 import { isHudAllowed, type HudInputs } from "../../src/entrypoints/content/auto-translate-scope";
 
+// The user's rule: gear/HUD shows when auto-translate is on, or the site is
+// whitelisted; otherwise nothing. The popup can force it on for one tab.
 const base: HudInputs = {
   host: "www.instagram.com",
   autoEnabled: false,
-  scope: undefined,
   domains: { "rawkuma.net": true, "manga-one.com": true },
   manual: false,
 };
 
 describe("HUD gate", () => {
-  it("hides on a site that is not saved", () => {
+  it("auto-translate off on a site that is not saved: hidden", () => {
     expect(isHudAllowed(base)).toBe(false);
-    expect(isHudAllowed({ ...base, autoEnabled: true, scope: "domain" })).toBe(false);
   });
 
-  it("shows on a saved site even with auto-translate off", () => {
+  it("auto-translate on: shown", () => {
+    expect(isHudAllowed({ ...base, autoEnabled: true })).toBe(true);
+  });
+
+  it("saved site: shown even with auto-translate off", () => {
     expect(isHudAllowed({ ...base, host: "rawkuma.net" })).toBe(true);
-    expect(isHudAllowed({ ...base, host: "manga-one.com", scope: "global" })).toBe(true);
+    expect(isHudAllowed({ ...base, host: "manga-one.com" })).toBe(true);
   });
 
-  it("hides again when the site is removed from the saved list", () => {
+  it("removed from the saved list with auto-translate off: hidden again", () => {
     expect(isHudAllowed({ ...base, host: "rawkuma.net", domains: {} })).toBe(false);
   });
 
-  it("shows everywhere only with auto-translate on and scope 'Every site'", () => {
-    expect(isHudAllowed({ ...base, autoEnabled: true, scope: "global" })).toBe(true);
-    expect(isHudAllowed({ ...base, autoEnabled: false, scope: "global" })).toBe(false);
-    // Legacy object-shaped scope value.
-    expect(isHudAllowed({ ...base, autoEnabled: true, scope: { scope: "global" } })).toBe(true);
-  });
-
-  it("unset scope behaves as 'This site only'", () => {
-    expect(isHudAllowed({ ...base, autoEnabled: true, scope: undefined })).toBe(false);
-  });
-
-  it("the popup's manual toggle shows it on any tab", () => {
+  it("popup manual toggle: shown on any tab", () => {
     expect(isHudAllowed({ ...base, manual: true })).toBe(true);
   });
 });
