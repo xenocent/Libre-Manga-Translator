@@ -132,7 +132,7 @@ export const DefaultConfig = {
   detectionMinConfidence: 0.5,
   skipBboxRefining: false,
   autoTranslate: false,
-  autoTranslateConcurrency: 1,
+  autoTranslateConcurrency: 3,
   rtdetrModelRepo: env.rtdetrModelRepo,
   comicTextDetectorUrl: env.comicTextDetectorUrl,
 

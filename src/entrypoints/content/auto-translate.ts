@@ -1,4 +1,5 @@
 import { resolveActiveSiteRule, type SiteRule } from "@/lib/adapters";
+import { DefaultConfig } from "@/lib/configs";
 import { storage } from "#imports";
 import * as Registry from "./translation-registry";
 import { queryScopedTargets } from "./auto-translate-targets";
@@ -220,11 +221,30 @@ export class AutoTranslateQueue {
     return live;
   }
 
+  /**
+   * Viewport-first: the queued page closest to the middle of the screen goes
+   * next. FIFO made a fast scroll to page 15 wait behind pages 1–14, so the page
+   * being read was the last to translate.
+   */
+  private pickNext(): number {
+    let best = -1;
+    let bestDist = Infinity;
+    const mid = window.innerHeight / 2;
+    this.queue.forEach((item, i) => {
+      if (this.activeTargets.has(item.img)) return;
+      const r = item.img.getBoundingClientRect();
+      const dist = Math.abs((r.top + r.bottom) / 2 - mid);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    });
+    return best;
+  }
+
   private drain(translateFn: (img: MangaTargetElement) => Promise<void>) {
     while (this.inFlight.size < this.concurrency && this.queue.length > 0) {
-      const nextIndex = this.queue.findIndex(
-        (item) => !this.activeTargets.has(item.img),
-      );
+      const nextIndex = this.pickNext();
       if (nextIndex < 0) break;
       const [entry] = this.queue.splice(nextIndex, 1);
       const targetImg = entry.img;
@@ -570,7 +590,7 @@ export class AutoTranslateOrchestrator {
       storage.getItem<number>("sync:auto-translate-concurrency"),
     ]);
     this.queue.setConcurrency(
-      enabled ? (slider ?? 1) : MANUAL_CONCURRENCY,
+      enabled ? (slider ?? DefaultConfig.autoTranslateConcurrency) : MANUAL_CONCURRENCY,
     );
   }
 
@@ -600,8 +620,8 @@ export class AutoTranslateOrchestrator {
             // ones. A previous `isNearViewport` gate here DROPPED distant pages
             // on fast scroll (counter showed 0/0/21/25 — nothing running, most
             // pages abandoned, never enqueued). Enqueuing all is safe now: the
-            // queue is serial (concurrency 1) and every stage has a timeout, so
-            // a 25-page chapter paces itself instead of flooding Gemini.
+            // queue is capped by the parallel limit, dispatches viewport-first,
+            // and every stage has a timeout, so a long chapter paces itself.
             this.observer?.unobserve(img);
             if (this.translateFn) {
               this.queue.enqueue(img, this.translateFn);

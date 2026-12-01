@@ -30,7 +30,7 @@ export default defineBackground(() => {
         storage.getItem<boolean>("sync:auto-translate"),
         storage.getItem<number>("sync:auto-translate-concurrency"),
       ]);
-      if (enabled) return Math.min(10, Math.max(1, Math.trunc(slider as number) || 1));
+      if (enabled) return Math.min(10, Math.max(1, Math.trunc(slider as number) || DefaultConfig.autoTranslateConcurrency));
       return MANUAL_BACKEND_CAP;
     } catch {
       return 1;
