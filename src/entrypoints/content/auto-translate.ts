@@ -169,12 +169,17 @@ export class AutoTranslateQueue {
     }
   }
 
+  private stopped = new WeakSet<MangaTargetElement>();
+
   enqueue(
     img: MangaTargetElement,
     translateFn: (img: MangaTargetElement) => Promise<void>,
   ) {
     const src = getTargetSource(img, true);
     if (!src) return;
+    // A page the user stopped stays stopped until they start it (auto rescans,
+    // observer and restartAll all come through here).
+    if (this.stopped.has(img)) return;
     const k = Registry.srcKeyOf(src);
     if (
       // Key-level guards: `k` is already derived, and srcKeyOf hashes, so the
@@ -412,7 +417,30 @@ export class AutoTranslateQueue {
     return true;
   }
 
+  /** Stop one page (queued or running) and keep it stopped until started. */
+  stop(img: MangaTargetElement): boolean {
+    const cancelled = this.cancelQueued(img) || this.cancelActive(img);
+    this.stopped.add(img);
+    this.publish();
+    return cancelled;
+  }
+
+  /** Manual start: lift the stopped mark, then queue normally. */
+  start(img: MangaTargetElement, fn: (img: MangaTargetElement) => Promise<void>) {
+    this.stopped.delete(img);
+    this.enqueue(img, fn);
+  }
+
+  stateOf(img: MangaTargetElement): "running" | "queued" | "stopped" | "idle" {
+    if (this.stopped.has(img)) return "stopped";
+    if (this.queue.some((e) => e.img === img)) return "queued";
+    const src = getTargetSource(img, true);
+    if (src && this.inFlight.has(Registry.srcKeyOf(src))) return "running";
+    return "idle";
+  }
+
   restart(img: MangaTargetElement) {
+    this.stopped.delete(img);
     const src = getTargetSource(img, true);
     if (!src) return;
     const k = Registry.srcKeyOf(src);
@@ -557,8 +585,16 @@ export class AutoTranslateOrchestrator {
   /** Manual pill path: shares the same queue even when auto is off. */
   enqueueManual(img: MangaTargetElement) {
     if (this.translateFn) {
-      this.queue.enqueue(img, this.translateFn);
+      this.queue.start(img, this.translateFn);
     }
+  }
+
+  stopPage(img: MangaTargetElement): boolean {
+    return this.queue.stop(img);
+  }
+
+  pageState(img: MangaTargetElement) {
+    return this.queue.stateOf(img);
   }
 
   /** Per-page controls exposed to the pill hover menu. */

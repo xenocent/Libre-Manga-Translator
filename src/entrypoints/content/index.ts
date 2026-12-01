@@ -1241,13 +1241,6 @@ export default defineContentScript({
       stopAllPages();
       autoTranslator.restartAll();
     };
-    // The bottom-right readout's always-visible Stop/Restart buttons (Sidebar)
-    // reach the queue through this event.
-    ctx.addEventListener(document, "lmt:queue-control", (e) => {
-      const action = (e as CustomEvent<string>).detail;
-      if (action === "stop") stopAllPages();
-      else if (action === "restart") restartAllPages();
-    });
 
     createShadowRootUi(ctx, {
       name: "lmt-floating-trigger",
@@ -1265,11 +1258,10 @@ export default defineContentScript({
               // Close the overlay first so a running pipeline stops rendering.
               const raw = getTargetSource(img, true);
               if (raw) closeOverlayForSrc(raw);
-              // Then release the queue/registry slot (queued vs active).
-              if (!autoTranslator.cancelQueued(img)) {
-                autoTranslator.cancelActive(img);
-              }
+              // Then cancel queued/active and keep the page stopped.
+              autoTranslator.stopPage(img);
             },
+            getPageState: (img: MangaTargetElement) => autoTranslator.pageState(img),
             onRestartPage: (img: MangaTargetElement) => {
               autoTranslator.restart(img);
             },

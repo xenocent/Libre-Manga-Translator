@@ -521,22 +521,6 @@ import { onDestroy } from "svelte";
           {/if}
         </div>
       {/if}
-      {#if queue.detected > 0}
-        <!-- Always-visible queue controls: the pill's menu is hover-only and
-             hard to reach while a chapter is wedged. Handled in content index.ts. -->
-        <div class="flex gap-1 mt-1">
-          {#each [["stop", "Stop", "Stop all pages"], ["restart", "Restart", "Restart unfinished pages"]] as [action, label, title] (action)}
-            <button
-              type="button"
-              {title}
-              onclick={() => document.dispatchEvent(new CustomEvent("lmt:queue-control", { detail: action }))}
-              class="flex-1 px-1.5 py-0.5 rounded border border-[var(--border-line)] text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--accent-cyan)] cursor-pointer transition-colors"
-            >
-              {label}
-            </button>
-          {/each}
-        </div>
-      {/if}
     </div>
   {/if}
   {#if $hudEnabledStore}

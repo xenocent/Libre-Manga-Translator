@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Sparkles, LoaderCircle, GripVertical, Settings, Square, RotateCcw, OctagonX, ListRestart } from "lucide-svelte";
+  import { Sparkles, LoaderCircle, GripVertical, Settings, Square, RotateCcw, OctagonX, ListRestart, Hourglass } from "lucide-svelte";
   import { isPending as isRegistryPending, getStatus as getRegistryStatus } from "@/entrypoints/content/translation-registry";
   import { getElementSrc, type MangaTargetElement } from "@/lib/canvas";
   import type { PillPosition } from "@/lib/adapters";
@@ -12,6 +12,7 @@
     onRestartPage,
     onStopAll,
     onRestartAll,
+    getPageState,
     getOverlayMode,
     getOverlayProgress,
     isSameSource,
@@ -23,6 +24,7 @@
     onRestartPage?: (img: MangaTargetElement) => void;
     onStopAll?: () => void;
     onRestartAll?: () => void;
+    getPageState?: (img: MangaTargetElement) => "running" | "queued" | "stopped" | "idle";
     getOverlayMode?: (img: MangaTargetElement) => "idle" | "translating" | "translated";
     getOverlayProgress?: (img: MangaTargetElement) => string;
     isSameSource?: (img: MangaTargetElement, src: string) => boolean;
@@ -73,15 +75,30 @@
     menuOpen = false;
   }
 
+  // Per-page queue state of the pinned page. Refreshed from handlers only
+  // (adoptMode, queue-progress, stop/start) — never from an $effect.
+  let pageState = $state<"running" | "queued" | "stopped" | "idle">("idle");
+  function refreshPageState() {
+    pageState = targetImg ? (getPageState?.(targetImg) ?? "idle") : "idle";
+  }
+
   function stopPage(e: MouseEvent) {
     e.stopPropagation();
-    if (targetImg) onStopPage?.(targetImg);
+    if (targetImg) {
+      onStopPage?.(targetImg);
+      status = "idle";
+      progressText = "Stopped";
+      refreshPageState();
+    }
     closeMenu();
   }
 
   function restartPage(e: MouseEvent) {
     e.stopPropagation();
-    if (targetImg) onRestartPage?.(targetImg);
+    if (targetImg) {
+      onRestartPage?.(targetImg);
+      refreshPageState();
+    }
     closeMenu();
   }
 
@@ -172,7 +189,13 @@
     return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
   }
 
-  let stepBarVisible = $derived(status === "translating" && targetImg !== null);
+  // Per-page queue state wins over the aggregate readout for the pinned page.
+  let pageQueued = $derived(targetImg !== null && pageState === "queued");
+  let pageStopped = $derived(targetImg !== null && pageState === "stopped");
+  let showRunning = $derived(!pageQueued && !pageStopped && (status === "translating" || pillRunning));
+  let showStop = $derived(targetImg !== null && (pageQueued || (showRunning && status === "translating")));
+
+  let stepBarVisible = $derived(status === "translating" && targetImg !== null && !pageQueued && !pageStopped);
   let stepBarHover = $state(false);
   // The pill stays up while the chapter pipeline runs, even if the pinned page
   // scrolls off-screen. Previously `handleScrollRaw` set visible=false the moment
@@ -334,6 +357,7 @@
   // A finished page keeps the stale attribute forever, freezing the pill on
   // "Detecting text…" even though the pipeline ended minutes ago.
   function adoptMode(img: MangaTargetElement) {
+    if (img === targetImg) refreshPageState();
     const q = queryMode(img);
     const src = getElementSrc(img, true);
     const pending = !!src && isRegistryPending(src);
@@ -774,6 +798,7 @@
       aggQueued = detail.queued ?? aggQueued;
       aggCompleted = detail.completed ?? aggCompleted;
       aggDetected = detail.detected ?? aggDetected;
+      refreshPageState();
     }
 
     function handleTranslationStatus(e: Event) {
@@ -871,11 +896,12 @@
   function handleTriggerClick(e: MouseEvent) {
     e.stopPropagation();
     e.preventDefault();
-    if (status === "idle" && targetImg && document.body.contains(targetImg)) {
+    if ((status === "idle" || pageState === "stopped") && pageState !== "queued" && targetImg && document.body.contains(targetImg)) {
       status = "translating";
       progressText = "Detecting text…";
       autoImg = targetImg;
       onTranslate?.(targetImg);
+      refreshPageState();
     }
   }
 
@@ -914,17 +940,32 @@
       <button
         type="button"
         onclick={handleTriggerClick}
-        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tracking-wide transition-all cursor-pointer {(status === 'translating' || pillRunning) ? 'text-[var(--accent-cyan)] cursor-wait' : 'text-[var(--text-primary)] hover:text-[var(--accent-amber)] hover:shadow-[0_0_12px_var(--accent-amber-glow)]'}"
-        title={pillRunning ? pillText : 'Translate manga image'}
+        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tracking-wide transition-all cursor-pointer {(showRunning || pageQueued) ? 'text-[var(--accent-cyan)] cursor-wait' : 'text-[var(--text-primary)] hover:text-[var(--accent-amber)] hover:shadow-[0_0_12px_var(--accent-amber-glow)]'}"
+        title={pageQueued ? 'Queued' : showRunning ? pillText : pageStopped ? 'Stopped — click to start' : 'Translate manga image'}
       >
-        {#if status === "translating" || pillRunning}
+        {#if pageQueued}
+          <Hourglass size={13} class="text-[var(--text-muted)]" />
+          <span class="text-[11px] text-[var(--text-muted)]">Queued</span>
+        {:else if showRunning}
           <LoaderCircle size={13} class="animate-spin text-[var(--accent-cyan)]" />
           <span class="text-[11px] animate-pulse">{pillText}</span>
         {:else}
           <Sparkles size={13} class="text-[var(--accent-amber)]" />
-          <span class="text-[11px]">Translate</span>
+          <span class="text-[11px]">{pageStopped ? "Stopped" : "Translate"}</span>
         {/if}
       </button>
+
+      {#if showStop}
+        <button
+          type="button"
+          onclick={stopPage}
+          class="px-1.5 py-1 text-[var(--text-muted)] hover:text-[var(--accent-amber)] cursor-pointer flex items-center transition-colors border-l border-[var(--border-line)]/50"
+          title="Stop this page"
+          aria-label="Stop this page"
+        >
+          <Square size={12} />
+        </button>
+      {/if}
 
       <!-- Controls menu (gear) -->
       <div class="relative flex items-center">
