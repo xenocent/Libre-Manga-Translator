@@ -599,6 +599,11 @@
       for (const child of target.querySelectorAll<MangaTargetElement>(
         "canvas, img",
       )) {
+        // Only the page under the cursor: carousel readers (manga-one) keep
+        // neighbouring pages off-screen in the same container, and taking the
+        // first match pinned the pill to the viewport corner.
+        const r = child.getBoundingClientRect();
+        if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) continue;
         if (
           meetsThreshold(child) &&
           isPageLike(child) &&

@@ -313,6 +313,21 @@
     if (modeId === "gemini") sourceLang = "Auto-Detect";
   }
 
+  let hudFlash = $state<string | null>(null);
+
+  /** Shows the translation HUD on the active tab only (content: hud-gate). */
+  async function showHudHere() {
+    try {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("no active tab");
+      await browser.tabs.sendMessage(tab.id, { type: "LMT_SET_MANUAL_HUD", value: true });
+      hudFlash = "Translation bar shown on this page";
+    } catch {
+      hudFlash = "Couldn't reach this page — reload it and try again";
+    }
+    setTimeout(() => (hudFlash = null), 2600);
+  }
+
   function swapLanguages() {
     if (sourceLang === "Auto-Detect") {
       sourceLang = targetLang;
@@ -707,8 +722,19 @@
           </button>
         </div>
 
-        <!-- Manual HUD trigger removed: the bar shows on every page again, so
-             this button would be a no-op. -->
+        <!-- Per-tab manual override: the HUD is hidden on sites that aren't
+             saved; this shows it on the current tab only (not persisted). -->
+        <button
+          type="button"
+          onclick={showHudHere}
+          class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md border border-[var(--border-line)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)]/60 hover:text-[var(--accent-cyan)] transition-colors cursor-pointer"
+        >
+          <Zap size={12} />
+          Show translation bar on this page
+        </button>
+        {#if hudFlash}
+          <span class="text-[10px] text-[var(--accent-emerald)] -mt-0.5">{hudFlash}</span>
+        {/if}
 
         {#if showContextDrawer}
           <div class="pt-1.5 border-t border-[var(--border-faint)] flex flex-col gap-1.5">

@@ -227,11 +227,8 @@ export default defineContentScript({
       browser.runtime.getManifest().version_name ?? browser.runtime.getManifest().version,
     );
 
-    // HUD visibility gate. Reverted to ALWAYS SHOW — the earlier attempt to
-    // hide the bar by auto-translate/whitelist state caused more problems than
-    // it solved (sites that are manga sites by adapter but not by whitelist
-    // never showing; bar/translation disagreeing per tab). The store is a
-    // constant true; the popup manual toggle is a no-op.
+    // HUD gate: pill/readout/gear only on saved sites, auto+"Every site", or
+    // after the popup's "Show translation bar on this page" (see hud-gate.ts).
     ctx.onInvalidated(
       initHudGate(),
     );

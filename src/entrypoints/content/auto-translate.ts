@@ -34,6 +34,15 @@ export const MANUAL_CONCURRENCY = 3;
  */
 export const SLOT_MAX_MS = 15 * 60_000;
 
+/**
+ * Auto-translate state on `<html data-lmt-auto>`, readable from DevTools or a
+ * page script. Content-script console output is invisible to page tooling, so
+ * "why is nothing translating here?" had no answer without this.
+ */
+function markAutoState(state: string): void {
+  document.documentElement.dataset.lmtAuto = `${state} @${Math.round(performance.now() / 1000)}s`;
+}
+
 export class AutoTranslateQueue {
   private queue: { img: MangaTargetElement; fn: TranslateFn; key: string }[] = [];
   // Slots are held for the full pipeline lifetime and released on the
@@ -459,6 +468,8 @@ export class AutoTranslateOrchestrator {
       await storage.getItem<boolean>("sync:auto-translate");
     if (initialEnabled ?? false) {
       await this.start();
+    } else {
+      markAutoState("off");
     }
 
     this.unwatchStorage = storage.watch<boolean>(
@@ -603,10 +614,12 @@ export class AutoTranslateOrchestrator {
         host: location.hostname,
         scope: this.scopeState?.scope,
       });
+      markAutoState("refused");
       return;
     }
     this.isEnabled = true;
     this.activeRule = await resolveActiveSiteRule();
+    markAutoState(`started rule=${this.activeRule.id}`);
 
     this.observer = new IntersectionObserver(
       (entries) => {
@@ -678,6 +691,7 @@ export class AutoTranslateOrchestrator {
 
   stop() {
     this.isEnabled = false;
+    markAutoState("stopped");
     document.removeEventListener("click", this.scheduleReaderRescan, true);
     document.removeEventListener("keydown", this.scheduleReaderRescan, true);
     document.removeEventListener("wheel", this.scheduleReaderRescan, true);
@@ -880,6 +894,7 @@ export class AutoTranslateOrchestrator {
             this.isNearViewport(img),
         ),
       );
+      markAutoState(`scan rule=${this.activeRule.id} matched=${matchingImgs.length}`);
       if (matchingImgs.length > 0) {
         // Site rule already scoped the page: everything it matched is a page.
         Registry.setDetectedCount(matchingImgs.length);
@@ -904,5 +919,6 @@ export class AutoTranslateOrchestrator {
       );
     });
     Registry.setDetectedCount(qualifying);
+    markAutoState(`scan fallback qualifying=${qualifying}`);
   }
 }

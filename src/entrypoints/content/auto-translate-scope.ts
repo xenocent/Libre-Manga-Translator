@@ -40,6 +40,29 @@ export function allowsHost(state: AutoScopeState, host: string): boolean {
   return state.domains[host] === true;
 }
 
+export interface HudInputs {
+  host: string;
+  autoEnabled: boolean;
+  /** Raw stored scope: a string ("domain" | "global"), or a legacy `{ scope }`. */
+  scope: unknown;
+  domains: Record<string, boolean> | null | undefined;
+  /** "Show translation bar on this page" pressed in the popup for this tab. */
+  manual: boolean;
+}
+
+/**
+ * Whether a tab shows the translation HUD (pill, readout, gear): a saved site
+ * (even with auto-translate off), any site with auto-translate on and scope
+ * "global", or a manual per-tab override. Unset scope means "domain".
+ */
+export function isHudAllowed(i: HudInputs): boolean {
+  if (i.manual) return true;
+  if (i.domains?.[i.host] === true) return true;
+  const scope =
+    typeof i.scope === "string" ? i.scope : (i.scope as { scope?: string } | null)?.scope;
+  return i.autoEnabled && scope === "global";
+}
+
 /** Store one host's decision without disturbing the others. */
 export function withHost(
   state: AutoScopeState,
