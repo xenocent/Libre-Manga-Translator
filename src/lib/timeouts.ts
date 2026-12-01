@@ -66,7 +66,9 @@ export function resolveJobTimeout({
  * Background-side guard. The offscreen document replies (or throws) at
  * `budgetMs`; only a document that died mid-job stays silent past this, which
  * is the one case where freeing the semaphore before the work stopped is safe.
+ * Offscreen jobs wait in the shared inference lock before their budget starts,
+ * so the guard covers the worst queue: `queueDepth` jobs ahead, one budget each.
  */
-export function resolveJobGuardTimeout(budgetMs: number): number {
-  return budgetMs + DefaultConfig.timeoutGuardGraceMs;
+export function resolveJobGuardTimeout(budgetMs: number, queueDepth = 1): number {
+  return budgetMs * Math.max(1, queueDepth) + DefaultConfig.timeoutGuardGraceMs;
 }

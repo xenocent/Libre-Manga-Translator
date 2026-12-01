@@ -69,10 +69,11 @@ export class MangaOcrEngine implements OcrEngine {
     _sourceLang: string,
     _regionLines: ImageData[][],
     gateSkip: (GateReason | null)[],
-    _options?: { minConfidence?: number },
+    _options?: { minConfidence?: number; signal?: AbortSignal },
   ): Promise<SingleOcrResult[]> {
     const results: SingleOcrResult[] = new Array(bboxes.length);
 
+    // Signal into the lock so the job deadline starts when this run starts.
     return await this.runExclusive(async () => {
       await this.ensureModels();
       if (!this.encoderSession || !this.decoderSession || !this.vocab) {
@@ -197,6 +198,6 @@ export class MangaOcrEngine implements OcrEngine {
         }
       }
       return results;
-    });
+    }, _options?.signal);
   }
 }

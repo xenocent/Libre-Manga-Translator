@@ -657,6 +657,17 @@ const ortTails = new Map<string, Promise<unknown>>();
 /** Global session-creation lock (lazy: `ortTails` must exist first). */
 let sessionCreateLock: RunLock | undefined;
 
+/**
+ * Deadline starters keyed by job signal. Queue wait behind other pages' model
+ * runs must not count against a job's budget, so a deadline can ask to start
+ * only when its task first acquires the inference lock.
+ */
+const deadlineStarters = new WeakMap<AbortSignal, () => void>();
+
+export function deferDeadlineStart(signal: AbortSignal, start: () => void): void {
+  deadlineStarters.set(signal, start);
+}
+
 function tailFor(subsystem: string): Promise<unknown> {
   return ortTails.get(subsystem) ?? Promise.resolve();
 }
@@ -690,6 +701,11 @@ export function createRunLock(
       // spending inference that every later page then queues behind.
       if (signal?.aborted) {
         throw new DOMException(`Cancelled before start (${subsystem})`, "AbortError");
+      }
+      const start = signal && deadlineStarters.get(signal);
+      if (start) {
+        deadlineStarters.delete(signal);
+        start(); // first acquisition wins
       }
       return task();
     };

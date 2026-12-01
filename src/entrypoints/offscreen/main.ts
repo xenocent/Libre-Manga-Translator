@@ -16,7 +16,12 @@ import { getCachedSegmentation } from "@/lib/detections/segmentation";
 import { checkWebGPUHighPerf, ensureWasmPaths } from "@/lib/hardware";
 import { releaseGate } from "@/lib/gate/osd";
 import { releaseLama } from "@/lib/inpaint/lama";
-import { downloadArtifactHF, isArtifactCached, yieldToMain } from "@/lib/utils";
+import {
+  deferDeadlineStart,
+  downloadArtifactHF,
+  isArtifactCached,
+  yieldToMain,
+} from "@/lib/utils";
 import { DefaultConfig, SUPPORTED_LANG_GROUPS, normalizeDetectionModel, resolveLangGroup } from "@/lib/configs";
 import { env } from "@/lib/env";
 
@@ -80,21 +85,33 @@ function errorResponse(err: unknown) {
 function jobDeadline(
   timeoutMs: unknown,
   stage: string,
-): { signal?: AbortSignal; dispose: () => void } {
+  /**
+   * Start the clock at the job's first inference-lock acquisition, not now:
+   * time queued behind other pages' model runs is not this job's work. Only
+   * for paths that always pass `signal` into the lock; otherwise it never starts.
+   */
+  deferred = false,
+): { signal?: AbortSignal; start: () => void; dispose: () => void } {
   if (typeof timeoutMs !== "number" || !(timeoutMs > 0)) {
-    return { dispose: () => {} };
+    return { start: () => {}, dispose: () => {} };
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(
-      new DOMException(
-        `Timed out after ${Math.round(timeoutMs / 1000)}s: ${stage}`,
-        "AbortError",
-      ),
-    );
-  }, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const start = () => {
+    timer ??= setTimeout(() => {
+      controller.abort(
+        new DOMException(
+          `Timed out after ${Math.round(timeoutMs / 1000)}s: ${stage}`,
+          "AbortError",
+        ),
+      );
+    }, timeoutMs);
+  };
+  if (deferred) deferDeadlineStart(controller.signal, start);
+  else start();
   return {
     signal: controller.signal,
+    start,
     dispose: () => clearTimeout(timer),
   };
 }
@@ -237,7 +254,7 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
   if (msg.type === "OFFSCREEN_DETECT_BBOX") {
     const { detectionModel, detectionMinConfidence } = msg.config;
     const stage = stageName(msg.type);
-    const deadline = jobDeadline(msg.timeoutMs, stage);
+    const deadline = jobDeadline(msg.timeoutMs, stage, true); // detectTextBubble always locks with this signal
 
     const detection = (async () => {
       // The toggles are read here, not only on GPU_STATE_CHANGED: a page
@@ -322,14 +339,15 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
      */
     const runTranslation = (
       stage: string,
-      task: (signal?: AbortSignal) => Promise<unknown>,
+      task: (signal?: AbortSignal, start?: () => void) => Promise<unknown>,
+      deferred = false,
     ) => {
-      const deadline = jobDeadline(msg.timeoutMs, stage);
+      const deadline = jobDeadline(msg.timeoutMs, stage, deferred);
       const withStages = (res: Record<string, unknown>) => ({
         ...res,
         stages: { ...tracker.stages },
       });
-      task(deadline.signal)
+      task(deadline.signal, deadline.start)
         .then((res) => sendResponse(withStages(res as Record<string, unknown>)))
         .catch((err) =>
           sendResponse(
@@ -423,7 +441,7 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
     }
 
     if (currentMode === "webgpu") {
-      runTranslation(stageName(msg.type), async (signal) => {
+      runTranslation(stageName(msg.type), async (signal, start) => {
         await yieldToMain();
         const blocked = await localLlmBlocked();
         if (blocked) return blocked;
@@ -440,6 +458,7 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
             signal,
           ),
         );
+        start?.(); // OCR ended: guarantee the clock runs for the LLM step even if no lock took the signal
         const ocrResults = ocrOut.results;
         await yieldToMain();
         const backend = await detectBackend();
@@ -470,9 +489,9 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
           gate: ocrOut.gate,
           backend,
         };
-      });
+      }, true);
     } else if (currentMode === "api") {
-      runTranslation(stageName(msg.type), async (signal) => {
+      runTranslation(stageName(msg.type), async (signal, start) => {
         await yieldToMain();
         const ocrOut = await tracker.run("ocr", () =>
           textRecognise(
@@ -487,6 +506,7 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
             signal,
           ),
         );
+        start?.();
         const ocrResults = ocrOut.results;
         await yieldToMain();
         const res = await tracker.run("translate", () =>
@@ -508,7 +528,7 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
           gateSkip: ocrResults.map((r) => r.gateSkip ?? null),
           gate: ocrOut.gate,
         };
-      });
+      }, true);
     } else {
       runTranslation(stageName(msg.type), async (signal) => {
         await yieldToMain();
@@ -621,7 +641,9 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
     // "quality": standalone LaMa-first pass with Fast fallback per region.
     // Anything else normalizes to the Fast ladder (no model rung).
     const stage = stageName(msg.type);
-    const deadline = jobDeadline(msg.timeoutMs, stage);
+    // Only the LaMa (quality) path takes the inference lock with this signal;
+    // the Fast ladder is model-free and keeps an immediate deadline.
+    const deadline = jobDeadline(msg.timeoutMs, stage, method === "quality");
 
     const inpaint = (async () => {
       const opts = { segmentation, alwaysInpaint, signal: deadline.signal };
@@ -650,6 +672,7 @@ browser.runtime.onMessage.addListener((msg, _, sendResponse) => {
           try {
             await storage.setItem("sync:inpaint-method", "fast");
           } catch {}
+          deadline.start(); // Fast ladder takes no lock, so nothing else would start the clock
           return inpaintImageAuto(src, bboxes, opts);
         }
       }

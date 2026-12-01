@@ -213,6 +213,7 @@ export class PororoOcrEngine implements OcrEngine {
       batchSize?: number;
       recImgHeight?: number;
       langGroup?: string;
+      signal?: AbortSignal;
     },
   ): Promise<SingleOcrResult[]> {
     const requestedMin = options?.minConfidence ?? PORORO_DEFAULT_MIN;
@@ -243,7 +244,7 @@ export class PororoOcrEngine implements OcrEngine {
         minConfidence,
         bboxes.length,
       );
-    });
+    }, options?.signal);
 
     // The consumer below indexes `result` by bbox position, so a length
     // change here would silently shift every bubble by one.
@@ -301,7 +302,7 @@ export class PororoOcrEngine implements OcrEngine {
           minConfidence * 0.7,
           failedIndexes.length,
         );
-      });
+      }, options?.signal);
 
       // `runBatches` allocates one slot per `slotCount` argument, so this must
       // hold exactly; a per-line return would put translated text in the wrong

@@ -114,4 +114,12 @@ describe("resolveJobGuardTimeout", () => {
     );
     expect(resolveJobGuardTimeout(budget)).toBeGreaterThan(budget);
   });
+
+  it("scales with queue depth and treats 0/undefined as depth 1", () => {
+    const grace = DefaultConfig.timeoutGuardGraceMs;
+    expect(resolveJobGuardTimeout(1000, 10)).toBe(10_000 + grace);
+    expect(resolveJobGuardTimeout(1000, 1)).toBe(1000 + grace);
+    expect(resolveJobGuardTimeout(1000, 0)).toBe(1000 + grace);
+    expect(resolveJobGuardTimeout(1000, undefined)).toBe(1000 + grace);
+  });
 });

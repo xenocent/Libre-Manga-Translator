@@ -497,6 +497,9 @@ export default defineBackground(() => {
       const run = async () => {
         const release = await acquireBackendSlot();
         try {
+          // Up to `cap` jobs are in the offscreen lock queue; their wait is not
+          // charged to the budget, so the guard must cover the whole queue.
+          const queueDepth = await getBackendCap();
           return await withTimeout(
             ensureOffscreen()
               .then(forward)
@@ -506,7 +509,7 @@ export default defineBackground(() => {
                 await ensureOffscreen();
                 return forward();
               }),
-            resolveJobGuardTimeout(timeoutMs),
+            resolveJobGuardTimeout(timeoutMs, queueDepth),
             msg.type,
             timeoutMs,
           );

@@ -1,5 +1,27 @@
 import { describe, it, expect, spyOn, beforeEach, afterEach } from "bun:test";
-import { createRunLock } from "../../src/lib/utils";
+import { createRunLock, deferDeadlineStart } from "../../src/lib/utils";
+
+describe("deferDeadlineStart", () => {
+  it("fires when the task starts, not when it is enqueued, and only once", async () => {
+    const lock = createRunLock("test-defer", "test-defer-tail");
+    let release!: () => void;
+    const first = lock(() => new Promise<void>((r) => (release = r)));
+    let starts = 0;
+    const ctl = new AbortController();
+    deferDeadlineStart(ctl.signal, () => starts++);
+
+    const second = lock(async () => "x", ctl.signal);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(starts).toBe(0); // still queued behind `first`
+
+    release();
+    await first;
+    await second;
+    expect(starts).toBe(1);
+    await lock(async () => "y", ctl.signal);
+    expect(starts).toBe(1); // later tasks on the same signal do not re-fire
+  });
+});
 
 describe("createRunLock promise serialization & dead-letter handling", () => {
   let errSpy: ReturnType<typeof spyOn>;
