@@ -1,6 +1,6 @@
 # Site Adapters
 
-Drop-in adapters auto-imported at build time. No registry edits needed.
+Per-site adapters. Each file must be registered in `index.ts` (a unit test fails otherwise).
 
 ## Add a site
 
@@ -9,13 +9,13 @@ Drop-in adapters auto-imported at build time. No registry edits needed.
    group, matching any manga on the site, not just one series. `source` is
    `title` (document.title), `path` (URL pathname), or `hash` (URL hash
    fragment including `#`, e.g. `#page=4`).
-3. PR it. The next build bundles it automatically.
+3. Import it and add it to the list in `index.ts`, then PR it.
 
 ## Rules
 
 - File must `export default` a `SiteRule`, or `SiteRule[]` for multi-domain
   site families.
-- Files starting with `_` are skipped by the build.
+- Files starting with `_` are ignored (like `_example.ts`).
 - The trusted core in `src/lib/adapters.ts` wins on domain conflicts - only
   add an adapter there if the site is long-trusted and stable.
 

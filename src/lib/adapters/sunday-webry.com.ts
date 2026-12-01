@@ -41,4 +41,4 @@ export default [
     pillPosition: "bottom-left",
     toolbarPosition: "bottom-left",
   }
-];
+] satisfies SiteRule[];

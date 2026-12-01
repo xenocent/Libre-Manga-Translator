@@ -1,3 +1,5 @@
+import { ADAPTER_RULES } from "./adapters/index";
+
 export type ExtractSource = "title" | "path" | "hash";
 
 export type PillPosition =
@@ -37,7 +39,7 @@ export interface SiteRule {
 
 // TRUSTED CORE RULES (maintained by LMT maintainers)
 // Long-trusted sites live here. For everything else, drop a new adapter file
-// into src/lib/adapters/ - it is auto-imported at build time.
+// into src/lib/adapters/ and register it in src/lib/adapters/index.ts.
 // See src/lib/adapters/README.md.
 export const COMMUNITY_RULES: SiteRule[] = [
   {
@@ -81,22 +83,10 @@ export const COMMUNITY_RULES: SiteRule[] = [
   }
 ];
 
-// Community adapter files in src/lib/adapters/ are bundled at build time.
-// Each file default-exports a SiteRule or SiteRule[]; files prefixed with `_`
-// are skipped. Trusted core rules above win on domain conflicts.
-const adapterModules =
-  typeof import.meta.glob === "function"
-    ? import.meta.glob<{ default: SiteRule | SiteRule[] }>(
-        ["./adapters/*.ts", "!./adapters/_*.ts"],
-        { eager: true },
-      )
-    : {};
-
-for (const mod of Object.values(adapterModules)) {
-  const rule = mod.default;
-  if (Array.isArray(rule)) COMMUNITY_RULES.push(...rule);
-  else COMMUNITY_RULES.push(rule);
-}
+// Adapter rules from src/lib/adapters/index.ts (static imports; add new files
+// there). Appended after the core rules, which come first and so win in
+// `rules.find`. No domain dedupe is done.
+COMMUNITY_RULES.push(...ADAPTER_RULES);
 
 const FALLBACK_RULE: SiteRule = {
   id: "fallback",
