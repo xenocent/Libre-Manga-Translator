@@ -6,7 +6,7 @@ const read = (p: string) => Bun.file(p).text();
 const body = (src: string, sig: string) => {
   const i = src.indexOf(sig);
   expect(i).toBeGreaterThan(-1);
-  return src.slice(i, i + 700);
+  return src.slice(i, i + 1500);
 };
 
 describe("CPU mode", () => {

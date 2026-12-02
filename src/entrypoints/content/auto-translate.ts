@@ -684,7 +684,22 @@ export class AutoTranslateOrchestrator {
     // Only the enabled path cares about the backend: manual mode's cap is a
     // fixed 3 regardless, so don't probe (and so don't build the offscreen doc)
     // just to ignore the answer.
-    const backend = enabled ? await this.probeBackend() : null;
+    // Never let the probe hold up startup: right after an extension reload the
+    // offscreen document took ~55s to answer and auto-translate didn't start
+    // until then. Wait 2s at most; if the answer lands later, re-apply the cap.
+    let backend: string | null = null;
+    if (enabled) {
+      const probe = this.probeBackend();
+      backend = await Promise.race([
+        probe,
+        new Promise<null>((r) => setTimeout(() => r(null), 2000)),
+      ]);
+      if (backend === null) {
+        void probe.then((b) => {
+          if (b === "wasm") void this.applyCap();
+        });
+      }
+    }
     this.queue.setConcurrency(
       backend === "wasm"
         ? 1
