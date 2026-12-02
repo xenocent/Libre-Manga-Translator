@@ -13,7 +13,11 @@ import {
   type LlmRunInfo,
 } from "../server/validator";
 import { normalizeGeminiUsageMetadata } from "../server/usage";
-import { delayUnlessAborted, isRetryableRequestError } from "../server/main";
+import {
+  delayUnlessAborted,
+  isRetryableRequestError,
+  retryWaitMs,
+} from "../server/main";
 
 export async function translateWithGemini(
   imageSrc: string,
@@ -356,6 +360,8 @@ export async function sendRequestToGemini(
     signal,
   };
 
+  const startedAt = Date.now();
+
   let response = await fetch(url, requestInit);
 
   // A free-tier key is throttled constantly, and every throttled page used to
@@ -370,8 +376,9 @@ export async function sendRequestToGemini(
     ) {
       throw error;
     }
-    const waitMs =
-      error.retryDelayMs ?? DefaultConfig.geminiRetryDelayMs * (attempt + 1);
+    const waitMs = retryWaitMs(attempt, error.retryDelayMs, DefaultConfig.geminiRetryDelayMs);
+    // Waiting past the job budget only turns a clear rate-limit into a vaguer timeout.
+    if (Date.now() - startedAt + waitMs >= DefaultConfig.timeoutGeminiTranslateMs) throw error;
     console.warn(
       `[gemini] HTTP ${error.status} - retrying in ${waitMs}ms (attempt ${attempt + 2} of ${DefaultConfig.geminiMaxRetries + 1})`,
     );

@@ -68,6 +68,7 @@
       addedPatches: Bbox[],
       removedPatches: Bbox[],
     ) => Promise<string>;
+    isCached?: () => Promise<boolean>;
   }
 
   let {
@@ -86,6 +87,7 @@
     onBackToRefine,
     getCleanedSrc,
     applyInpaintPatches,
+    isCached,
   }: Props = $props();
 
   const rawDisplaySrc = $derived(rawImageUrl || originalSrc);
@@ -116,7 +118,7 @@
   let toolbarPosition = $state(getInitialToolbarPosition());
   let toolbarDragStart = $state<{ startX: number; startY: number; initialX: number; initialY: number } | null>(null);
   let readingDirection = $state<"rtl" | "ltr">("rtl");
-  let mode = $state<"loading" | "refining" | "results" | "editing">("loading");
+  let mode = $state<"loading" | "refining" | "results" | "editing" | "failed">("loading");
   let activeEditorLayer = $state<EditorLayer>("inpainted");
   let activeInpaintTool = $state<InpaintTool>("none");
   let inpaintPatches = $state<InpaintPatch[]>([]);
@@ -141,9 +143,9 @@
   } | null>(null);
   let history = $state<Bbox[][]>([]);
   let historyIndex = $state(-1);
-  // Starts as "Restoring…": initOverlay awaits a possible cache restore before
-  // anything else, and no detection runs on a cache hit.
-  let loadingMsg = $state("Restoring…");
+  // Starts as "Loading saved translation…" when initOverlay finds a cache hit
+  // before anything else, and no detection runs on a cache hit.
+  let loadingMsg = $state("Detecting text…");
   let errorMsg = $state("");
   let errorTimer: ReturnType<typeof setTimeout>;
 
@@ -345,13 +347,18 @@
   let hadEditor = false;
 
   // Auto / skip-refining pages have no one at the editor: report the failure
-  // (the queue stops auto-retrying it), then close so the original shows.
+  // (the queue stops auto-retrying it) and keep the detected boxes visible; the
+  // pill offers Retry / Fix boxes instead of closing.
   async function failAutoPage(message: string): Promise<boolean> {
     const [skip, auto] = await Promise.all([
       storage.getItem<boolean>("sync:skip-bbox-refining"),
       storage.getItem<boolean>("sync:auto-translate"),
     ]);
     if (!skip && !auto) return false;
+    errorMsg = "";
+    mode = "failed";
+    // Set now, not via the $effect: the pill reads it synchronously when the queue publishes the failure.
+    wrapper.setAttribute("data-lmt-mode", "failed");
     wrapper.dispatchEvent(
       new CustomEvent("lmt:page-error", {
         bubbles: true,
@@ -359,7 +366,6 @@
       }),
     );
     Registry.markIdle(originalSrc);
-    onClose();
     return true;
   }
 
@@ -907,6 +913,7 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
   }
 
   async function initOverlay() {
+    if (isCached && (await isCached().catch(() => false))) loadingMsg = "Loading saved translation…";
     const initialCache = await getTranslationCache();
 
     let rawBboxes: Bbox[] | { error: string };
@@ -974,11 +981,14 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
       ]);
       // Gemini transcribes and translates the whole page itself, answering one
       // item per numbered box, so manual box review adds a click without changing
-      // what is uploaded. Zero boxes still opens the editor — there is nothing to
-      // number, and an unnumbered page gives the model no region to answer for.
+      // what is uploaded. Zero boxes in auto mode fails the page instead — there
+      // is nothing to number, and an unnumbered page gives the model no region to
+      // answer for.
       const skipStage = skipRefining || autoTranslate || currentMode === "gemini";
       if (skipStage && bboxes.length > 0) {
         await executeTranslation();
+      } else if (bboxes.length === 0 && (await failAutoPage("No text found on this page"))) {
+        return;
       } else {
         hadEditor = true;
         mode = "refining";
@@ -988,13 +998,14 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
   }
 
   onMount(() =>
-    initOverlay().catch((err: unknown) => {
+    initOverlay().catch(async (err: unknown) => {
       // getTranslationCache rejects on the job deadline, and
       // requestBubbleDetection rejects when the MV3 port closes before a
       // response. Both left the registry `pending` along with the queue slot
       // it holds, which is how the queue wedged permanently after a few pages.
       const message = err instanceof Error ? err.message : String(err);
       console.error("LMT: overlay init failed:", err);
+      if (!hadEditor && (await failAutoPage(message).catch(() => false))) return;
       mode = "refining";
       showError(message);
       Registry.markIdle(originalSrc);
@@ -1210,6 +1221,11 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
     const handleOpenEdit = () => {
       if (mode === "results") openEditPanel();
     };
+    const handleFixBoxes = () => {
+      if (mode !== "failed") return;
+      hadEditor = true; // later failures stay in the editor
+      mode = "refining";
+    };
     const handleToggleOriginal = () => {
       if (mode === "results") showOriginal = !showOriginal;
     };
@@ -1244,6 +1260,7 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
 
     wrapper.addEventListener("lmt:back-to-refine", handleBackToRefine);
     wrapper.addEventListener("lmt:open-edit", handleOpenEdit);
+    wrapper.addEventListener("lmt:fix-boxes", handleFixBoxes);
     wrapper.addEventListener("lmt:toggle-original", handleToggleOriginal);
     wrapper.addEventListener("lmt:export-jpeg", handleExport);
     wrapper.addEventListener("lmt:geometry-change", handleGeometryChange);
@@ -1256,6 +1273,7 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
       window.removeEventListener("mouseup", handleMouseUp);
       wrapper.removeEventListener("lmt:back-to-refine", handleBackToRefine);
       wrapper.removeEventListener("lmt:open-edit", handleOpenEdit);
+      wrapper.removeEventListener("lmt:fix-boxes", handleFixBoxes);
       wrapper.removeEventListener("lmt:toggle-original", handleToggleOriginal);
       wrapper.removeEventListener("lmt:export-jpeg", handleExport);
       wrapper.removeEventListener("lmt:geometry-change", handleGeometryChange);
@@ -1339,7 +1357,7 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
     id="lmt-overlay"
     role="presentation"
     tabindex="-1"
-    class="absolute top-0 left-0 overflow-hidden {mode === 'loading' || mode === 'results' ? 'pointer-events-none' : 'pointer-events-auto'} group z-50 w-full h-full outline-none"
+    class="absolute top-0 left-0 overflow-hidden {mode === 'loading' || mode === 'results' || mode === 'failed' ? 'pointer-events-none' : 'pointer-events-auto'} group z-50 w-full h-full outline-none"
     onmousedown={isolateHostEvents}
     onpointerdown={isolateHostEvents}
     onpointerup={isolateHostEvents}
@@ -1405,6 +1423,18 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
       onSelectBox={(i) => (activeIndex = i)}
       onDragStart={handleDragStart}
     />
+  {/if}
+
+  {#if mode === "failed"}
+    {#each bboxes as box (box.id)}
+      <div
+        class="absolute border-2 border-dashed border-rose-500/80 rounded-sm pointer-events-none z-30"
+        style:left="{box.x1 * liveScaleX}px"
+        style:top="{box.y1 * liveScaleY}px"
+        style:width="{(box.x2 - box.x1) * liveScaleX}px"
+        style:height="{(box.y2 - box.y1) * liveScaleY}px"
+      ></div>
+    {/each}
   {/if}
 
   {#if mode === "results"}

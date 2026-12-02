@@ -101,7 +101,7 @@ export const DefaultConfig = {
   },
   serverMaxRetries: 1,
   serverRetryDelayMs: 2000,
-  geminiMaxRetries: 1,
+  geminiMaxRetries: 4,
   geminiRetryDelayMs: 2000,
 
   // Per-job execution budgets (ms) for work forwarded to the offscreen

@@ -106,6 +106,11 @@ export function delayUnlessAborted(ms: number, signal?: AbortSignal): Promise<bo
   });
 }
 
+/** Wait before retry `attempt` (0-based): provider hint wins, else base·2^attempt; never over 60s. */
+export function retryWaitMs(attempt: number, hintMs: number | undefined, baseMs: number): number {
+  return Math.min(hintMs ?? baseMs * 2 ** attempt, 60_000);
+}
+
 /** Truncate a string for the debug export so it stays openable (plan §6). */
 function trunc(s: string, max = 1000): string {
   return s.length > max ? `${s.slice(0, max)}…(+${s.length - max})` : s;

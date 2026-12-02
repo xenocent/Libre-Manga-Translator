@@ -186,6 +186,11 @@ export class AutoTranslateQueue {
     this.publish();
   }
 
+  clearFailed(img: MangaTargetElement) {
+    this.failed.delete(img);
+    this.publish();
+  }
+
   failureOf(img: MangaTargetElement): string | undefined {
     return this.failed.get(img);
   }
@@ -672,6 +677,10 @@ export class AutoTranslateOrchestrator {
 
   markPageFailed(img: MangaTargetElement, message: string) {
     this.queue.markFailed(img, message);
+  }
+
+  clearPageFailed(img: MangaTargetElement) {
+    this.queue.clearFailed(img);
   }
 
   pageError(img: MangaTargetElement) {

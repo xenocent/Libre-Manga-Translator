@@ -318,7 +318,11 @@ export default defineContentScript({
       if (overlays.has(originalSrc)) {
         const existing = overlays.get(originalSrc)!;
 
-        if (!document.body.contains(existing.wrapper)) {
+        // A failed page keeps its overlay only to show boxes; a retry starts clean.
+        if (
+          !document.body.contains(existing.wrapper) ||
+          existing.wrapper.getAttribute("data-lmt-mode") === "failed"
+        ) {
           existing.ui.remove();
           overlays.delete(originalSrc);
         } else {
@@ -475,6 +479,7 @@ export default defineContentScript({
                 scaleY,
                 originalSrc,
                 rawImageUrl: src,
+                isCached: () => isPageCached(imgElement),
 
                 getTranslationCache: async () => {
                   // A dry run replaces translations with "ABCDE" and must not
@@ -1319,6 +1324,14 @@ export default defineContentScript({
       autoTranslator.restartAll();
     };
 
+    // A failed overlay stays in the DOM to show its boxes; "Fix boxes" asks it
+    // to re-run detection. Same lookup the other pill props use.
+    const failedOverlayFor = (img: MangaTargetElement) => {
+      const raw = getTargetSource(img, true);
+      const o = overlays.get(translatedSrcMap.get(srcKey(raw)) ?? raw);
+      return o?.wrapper.getAttribute("data-lmt-mode") === "failed" ? o : undefined;
+    };
+
     createShadowRootUi(ctx, {
       name: "lmt-floating-trigger",
       position: "inline",
@@ -1340,6 +1353,13 @@ export default defineContentScript({
             },
             getPageState: (img: MangaTargetElement) => autoTranslator.pageState(img),
             getPageError: (img: MangaTargetElement) => autoTranslator.pageError(img),
+            canFixBoxes: (img: MangaTargetElement) => !!failedOverlayFor(img),
+            onFixBoxes: (img: MangaTargetElement) => {
+              const o = failedOverlayFor(img);
+              if (!o) return;
+              autoTranslator.clearPageFailed(img);
+              o.wrapper.dispatchEvent(new CustomEvent("lmt:fix-boxes"));
+            },
             onRestartPage: (img: MangaTargetElement) => {
               autoTranslator.restart(img);
             },

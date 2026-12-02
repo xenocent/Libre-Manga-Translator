@@ -16,9 +16,9 @@ describe("cache restore", () => {
     expect(body).toContain("repaintWithTranslations");
   });
 
-  it('Overlay shows "Restoring…" while awaiting the cache', async () => {
+  it('Overlay shows "Loading saved translation…" while awaiting the cache', async () => {
     const src = await read("src/lib/components/Overlay.svelte");
-    expect(src).toContain('"Restoring…"');
+    expect(src).toContain('"Loading saved translation…"');
   });
 
   it("stepFromProgress maps restoring to the render step", async () => {

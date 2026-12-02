@@ -5,6 +5,7 @@
   import { getElementSrc, type MangaTargetElement } from "@/lib/canvas";
   import type { PillPosition } from "@/lib/adapters";
   import { hudEnabled as hudEnabledStore } from "@/entrypoints/content/hud-gate";
+  import { friendlyPageError } from "@/lib/page-error";
 
   let {
     onTranslate,
@@ -19,6 +20,8 @@
     isSameSource,
     readerContainerSelector = null,
     pillPosition,
+    onFixBoxes,
+    canFixBoxes,
   }: {
     onTranslate?: (img: MangaTargetElement) => void;
     onStopPage?: (img: MangaTargetElement) => void;
@@ -35,6 +38,8 @@
     readerContainerSelector?: string | null;
     // Where to anchor the pill on each image (site-rule override)
     pillPosition?: PillPosition;
+    onFixBoxes?: (img: MangaTargetElement) => void;
+    canFixBoxes?: (img: MangaTargetElement) => boolean;
   } = $props();
 
   let x = $state(0);
@@ -81,6 +86,15 @@
   let pageState = $state<"running" | "queued" | "stopped" | "failed" | "idle">("idle");
   function refreshPageState() {
     pageState = targetImg ? (getPageState?.(targetImg) ?? "idle") : "idle";
+  }
+
+  function fixBoxes(e: MouseEvent) {
+    e.stopPropagation();
+    e.preventDefault();
+    if (targetImg) {
+      onFixBoxes?.(targetImg);
+      refreshPageState();
+    }
   }
 
   function stopPage(e: MouseEvent) {
@@ -130,6 +144,7 @@
   type PipelineStep = 0 | 1 | 2; // detect, translate, render
 
   function stepFromProgress(msg: string): PipelineStep {
+    if (/saved|restor/i.test(msg)) return 2;
     if (/detect|download/i.test(msg)) return 0;
     if (/translat/i.test(msg)) return 1;
     if (/render|inpaint|restor/i.test(msg)) return 2;
@@ -185,6 +200,7 @@
   let showStop = $derived(displayTarget !== null && (pageQueued || (showRunning && status === "translating")));
 
   let stepBarVisible = $derived(status === "translating" && displayTarget !== null && !pageQueued && !pageStopped);
+  let isSavedRestore = $derived(/saved translation/i.test(progressText));
   let stepBarHover = $state(false);
   // `hudEnabled` is the context gate: when the content script says this page
   // should show nothing (auto-translate off + not a saved site + no manual
@@ -918,23 +934,42 @@
       </button>
 
       <!-- Main Trigger Button -->
-      <button
-        type="button"
-        onclick={handleTriggerClick}
-        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tracking-wide transition-all cursor-pointer {(showRunning || pageQueued) ? 'text-[var(--accent-cyan)] cursor-wait' : 'text-[var(--text-primary)] hover:text-[var(--accent-amber)] hover:shadow-[0_0_12px_var(--accent-amber-glow)]'}"
-        title={pageQueued ? 'Queued' : showRunning ? pillText : pageStopped ? 'Stopped — click to start' : pageFailed ? (targetImg && getPageError?.(targetImg)) || 'Failed — click to retry' : 'Translate manga image'}
-      >
-        {#if pageQueued}
-          <Hourglass size={13} class="text-[var(--text-muted)]" />
-          <span class="text-[11px] text-[var(--text-muted)]">Queued</span>
-        {:else if showRunning}
-          <LoaderCircle size={13} class="animate-spin text-[var(--accent-cyan)]" />
-          <span class="text-[11px] animate-pulse">{pillText}</span>
-        {:else}
-          <Sparkles size={13} class="text-[var(--accent-amber)]" />
-          <span class="text-[11px]">{pageStopped ? "Stopped" : pageFailed ? "Failed — click to retry" : "Translate"}</span>
+      {#if pageFailed && targetImg}
+        {@const rawError = getPageError?.(targetImg)}
+        <span class="px-2.5 py-1 text-[11px] text-rose-400 max-w-[220px] truncate" title={rawError || "Failed"}>{friendlyPageError(rawError)}</span>
+        <button
+          type="button"
+          onclick={handleTriggerClick}
+          class="px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent-amber)] cursor-pointer border-l border-[var(--border-line)]/50"
+          title="Translate this page again"
+        >Retry</button>
+        {#if canFixBoxes?.(targetImg)}
+          <button
+            type="button"
+            onclick={fixBoxes}
+            class="px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent-amber)] cursor-pointer border-l border-[var(--border-line)]/50"
+            title="Open the box editor on the detected boxes"
+          >Fix boxes</button>
         {/if}
-      </button>
+      {:else}
+        <button
+          type="button"
+          onclick={handleTriggerClick}
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tracking-wide transition-all cursor-pointer {(showRunning || pageQueued) ? 'text-[var(--accent-cyan)] cursor-wait' : 'text-[var(--text-primary)] hover:text-[var(--accent-amber)] hover:shadow-[0_0_12px_var(--accent-amber-glow)]'}"
+          title={pageQueued ? 'Queued' : showRunning ? pillText : pageStopped ? 'Stopped — click to start' : 'Translate manga image'}
+        >
+          {#if pageQueued}
+            <Hourglass size={13} class="text-[var(--text-muted)]" />
+            <span class="text-[11px] text-[var(--text-muted)]">Queued</span>
+          {:else if showRunning}
+            <LoaderCircle size={13} class="animate-spin text-[var(--accent-cyan)]" />
+            <span class="text-[11px] animate-pulse">{pillText}</span>
+          {:else}
+            <Sparkles size={13} class="text-[var(--accent-amber)]" />
+            <span class="text-[11px]">{pageStopped ? "Stopped" : "Translate"}</span>
+          {/if}
+        </button>
+      {/if}
 
       {#if showStop}
         <button
@@ -1011,37 +1046,41 @@
     </div>
 
     {#if stepBarVisible}
-      <!-- 3-segment pipeline step bar (Detect → Translate → Render) -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="w-full h-[3px] mt-0.5 flex gap-[2px]"
-        onmouseenter={() => (stepBarHover = true)}
-        onmouseleave={() => (stepBarHover = false)}
-      >
-        {#each STEP_LABELS as label, i}
-          {@const elapsed = formatElapsed(stepElapsedMs(i as PipelineStep))}
-          {@const isDone = currentStep > i}
-          {@const isCurrent = currentStep === i}
-          <div
-            class="flex-1 rounded-full transition-colors duration-300 {isDone
-              ? 'bg-[var(--accent-cyan)]'
-              : isCurrent
-                ? 'bg-[var(--accent-cyan)]/60 animate-pulse'
-                : 'bg-[var(--border-line)]'}"
-            title="{label}: {isDone || isCurrent ? elapsed : 'pending'}"
-          ></div>
-        {/each}
-      </div>
-      {#if stepBarHover}
-        <div class="w-full mt-0.5 flex gap-[2px] text-[9px] text-[var(--text-dim)] leading-tight">
+      {#if isSavedRestore}
+        <div class="w-full h-[3px] mt-0.5 rounded-full bg-[var(--accent-cyan)]" title="Saved"></div>
+      {:else}
+        <!-- 3-segment pipeline step bar (Detect → Translate → Render) -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="w-full h-[3px] mt-0.5 flex gap-[2px]"
+          onmouseenter={() => (stepBarHover = true)}
+          onmouseleave={() => (stepBarHover = false)}
+        >
           {#each STEP_LABELS as label, i}
             {@const elapsed = formatElapsed(stepElapsedMs(i as PipelineStep))}
-            {@const reached = currentStep >= i}
-            <span class="flex-1 text-center {reached ? '' : 'opacity-40'}">
-              {label} {reached ? elapsed : '·'}
-            </span>
+            {@const isDone = currentStep > i}
+            {@const isCurrent = currentStep === i}
+            <div
+              class="flex-1 rounded-full transition-colors duration-300 {isDone
+                ? 'bg-[var(--accent-cyan)]'
+                : isCurrent
+                  ? 'bg-[var(--accent-cyan)]/60 animate-pulse'
+                  : 'bg-[var(--border-line)]'}"
+              title="{label}: {isDone || isCurrent ? elapsed : 'pending'}"
+            ></div>
           {/each}
         </div>
+        {#if stepBarHover}
+          <div class="w-full mt-0.5 flex gap-[2px] text-[9px] text-[var(--text-dim)] leading-tight">
+            {#each STEP_LABELS as label, i}
+              {@const elapsed = formatElapsed(stepElapsedMs(i as PipelineStep))}
+              {@const reached = currentStep >= i}
+              <span class="flex-1 text-center {reached ? '' : 'opacity-40'}">
+                {label} {reached ? elapsed : '·'}
+              </span>
+            {/each}
+          </div>
+        {/if}
       {/if}
     {/if}
   </div>
