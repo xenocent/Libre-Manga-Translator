@@ -1,6 +1,7 @@
 import { MAKE_SITE_RULE_PROMPT } from "../adapters";
 import { DefaultConfig } from "../configs";
 import { drawNumberedBboxes } from "./utils";
+import { alignByBox } from "./align";
 import { buildTranslationPrompts } from "../prompts";
 import {
   attachDiagnostics,
@@ -58,14 +59,17 @@ ${seriesContext?.dictionary ? `\nTerm dictionary (always use these): ${seriesCon
 ${seriesContext?.recentHistory?.length ? `\nPrevious pages for continuity:\n${seriesContext.recentHistory.map((h, i) => `Page -${seriesContext.recentHistory.length - i}: ${h.text}`).join("\n")}` : ""}
 
 CRITICAL LANGUAGE INSTRUCTIONS:
-1. The dialogue inside the "translations" array MUST be strictly in ${targetLang.toUpperCase()}. DO NOT transcribe or copy the original text from the image. You must output the translated meaning.
-2. The "sourceTexts" array MUST contain the ORIGINAL text exactly as it appears in each numbered box, transcribed verbatim (not translated). If a box's text is illegible or empty, use an empty string.
-${needsContext ? `3. The "summary" and "dictionary" fields MUST remain strictly in ENGLISH to act as a system memory pivot.` : ""}
+1. There are exactly ${bboxes.length} numbered boxes (1 to ${bboxes.length}). Translate ONLY the text inside those boxes; ignore any text outside them (titles, credits, page numbers, logos).
+2. The "translation" field of each item MUST be strictly in ${targetLang.toUpperCase()}. DO NOT transcribe or copy the original text from the image. You must output the translated meaning.
+3. The "source" field of each item MUST contain the ORIGINAL text exactly as it appears in that numbered box, transcribed verbatim (not translated). If a box's text is illegible or empty, use an empty string.
+${needsContext ? `4. The "summary" and "dictionary" fields MUST remain strictly in ENGLISH to act as a system memory pivot.` : ""}
 
 Output strictly as valid JSON matching this structure without markdown formatting:
 {
-  "translations": ["translation for box 1", "translation for box 2"],
-  "sourceTexts": ["original text in box 1", "original text in box 2"]${
+  "items": [
+    { "box": 1, "source": "original text in box 1", "translation": "translation of box 1" },
+    { "box": 2, "source": "original text in box 2", "translation": "translation of box 2" }
+  ]${
     needsContext
       ? `,\n  "context": {\n    "summary": "...",\n    "dictionary": "..."\n  }`
       : ""
@@ -104,11 +108,15 @@ ${
   calls.push(first.info);
 
   try {
-    return validateTranslationResult(first.data, bboxes.length, {
-      sourceLang,
-      targetLang,
-      run: mergeRunInfo(calls),
-    });
+    return validateTranslationResult(
+      alignByBox(first.data, bboxes.length) ?? first.data,
+      bboxes.length,
+      {
+        sourceLang,
+        targetLang,
+        run: mergeRunInfo(calls),
+      },
+    );
   } catch (error) {
     if (!isTranslationValidationError(error)) throw error;
 
@@ -129,11 +137,15 @@ ${
         signal,
       );
       calls.push(corrected.info);
-      return validateTranslationResult(corrected.data, bboxes.length, {
-        sourceLang,
-        targetLang,
-        run: mergeRunInfo(calls),
-      });
+      return validateTranslationResult(
+        alignByBox(corrected.data, bboxes.length) ?? corrected.data,
+        bboxes.length,
+        {
+          sourceLang,
+          targetLang,
+          run: mergeRunInfo(calls),
+        },
+      );
     } catch (retryError) {
       throw attachDiagnostics(retryError, mergeRunInfo(calls));
     }

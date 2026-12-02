@@ -42,24 +42,20 @@
   let visible = $state(false);
   let status = $state<"idle" | "translating" | "translated">("idle");
   let progressText = $state("Detecting text…");
-  // Aggregate pipeline readout, kept current by `lmt:queue-progress`. When no
-  // single page is pinned (auto-translate with nothing hovered) the pill shows
-  // THIS instead of one frozen page label — previously `handleProgress` returned
-  // early without a hover target, so the pill stuck on "Detecting text…" over a
-  // page the queue had long since finished.
+  // Queue counters still drive `pillRunning` (the spinner) and `refreshPageState`.
+  // The aggregate readout itself is gone: chapter progress lives in the sidebar,
+  // and an aggregate-only pill used to jump to the viewport's top-right corner
+  // and flip sides during scroll.
   let aggActive = $state(0);
   let aggQueued = $state(0);
-  let aggCompleted = $state(0);
-  let aggDetected = $state(0);
   let targetImg = $state<MangaTargetElement | null>(null);
   let targetSource = "";
   // Pipeline-active image shown without hover (manual click optimistic or
   // auto-queue). Hover takes over while hovering; pointer-leave snaps back.
   let autoImg = $state<MangaTargetElement | null>(null);
   let hoverImg = $state<MangaTargetElement | null>(null);
-  // True when the only pinned page is the pipeline-active one (not hovered) and
-  // it has scrolled out of view — refreshed from the scroll/position paths below.
-  let autoOffscreen = $state(false);
+  // Pill root element — measured for stable on-page clamping in updatePosition.
+  let pillEl = $state<HTMLDivElement | null>(null);
 
   let dragOffset = $state<{ x: number; y: number } | null>(null);
   let isDraggingTrigger = $state(false);
@@ -119,35 +115,12 @@
     closeMenu();
   }
 
-  // What the pill displays. A pinned page (hovered, or the one the user clicked)
-  // shows that page's own stage; otherwise the aggregate chapter progress shows,
-  // so auto-translate with nothing hovered still reports real movement instead of
-  // freezing on a single stale "Detecting text…" label.
-  function aggregateText(): string {
-    const running = aggActive + aggQueued;
-    if (running === 0 && aggCompleted === 0) return "Detecting text…";
-    if (running > 0) {
-      return `${aggActive} translating · ${aggQueued} queued`;
-    }
-    return `${aggCompleted}/${aggDetected} done`;
-  }
-
   let pillRunning = $derived(status === "translating" || aggActive + aggQueued > 0);
-  // The page the pill renders per-page chrome for. When the only pinned page is
-  // the pipeline-active one (not hovered) and it has scrolled off-screen, drop it
-  // from display so the pill behaves as if nothing is pinned — otherwise
-  // updatePosition anchored it at the off-screen page's coordinates and the pill
-  // vanished or jumped.
-  let displayTarget = $derived(
-    targetImg && !(autoOffscreen && targetImg === autoImg && hoverImg !== targetImg)
-      ? targetImg
-      : null,
-  );
-  // A pinned page (hovered or clicked) ALWAYS shows its own stage, never the
-  // dense queue numbers. Previous version only showed per-page when `status ===
-  // "translating"`, but `adoptMode`/`settleTarget` flips status back to "idle"
-  // during the mount gap, leaking `2+4 · 4/17` onto a page you're reading.
-  let pillText = $derived(displayTarget ? progressText : aggregateText());
+  // The pill only renders for a specific page: the one hovered or the one the
+  // user pinned. With no page target there is no pill at all — the sidebar's
+  // bottom-right readout already reports chapter progress.
+  let displayTarget = $derived(targetImg);
+  let pillText = $derived(progressText);
 
   // Pipeline step tracking. Derive the step index from `progressText` (the
   // overlay emits these exact strings) and record when each step was entered so
@@ -213,24 +186,12 @@
 
   let stepBarVisible = $derived(status === "translating" && displayTarget !== null && !pageQueued && !pageStopped);
   let stepBarHover = $state(false);
-  // The pill stays up while the chapter pipeline runs, even if the pinned page
-  // scrolls off-screen. Previously `handleScrollRaw` set visible=false the moment
-  // the one pinned page left the viewport, which hid the pill during auto-translate
-  // — the queue kept working but the user saw nothing and read it as "stuck".
-  // When nothing is pinned and the queue is idle, fall back to normal visibility.
   // `hudEnabled` is the context gate: when the content script says this page
   // should show nothing (auto-translate off + not a saved site + no manual
   // override) the pill never renders, whatever the hover/pipeline state says.
-  let pillVisible = $derived(
-    $hudEnabledStore && (visible || (pillRunning && aggActive + aggQueued > 0)),
-  );
-  // When the pill is up with no pinned page (aggregate-only mode), anchor it to
-  // a fixed viewport corner so it doesn't render at stale/zero coordinates from
-  // a detached image. updatePosition() only runs for pinned targets; this covers
-  // the queue-progress-only case.
-  // Anchored with CSS `right` in the markup: `left = innerWidth - 140` assumed a
-  // 140px pill and clipped the wider "Translating text…" pill off-screen.
-  let aggOnly = $derived(pillVisible && !displayTarget);
+  // A page target is required: no hovered/pinned page → no pill (the sidebar
+  // readout covers chapter progress).
+  let pillVisible = $derived($hudEnabledStore && visible && displayTarget !== null);
 
   // Cached reader container element — resolved lazily from the selector prop
   // so isPageLike doesn't call closest() on every candidate every mouseover.
@@ -455,10 +416,9 @@
       targetSource = getElementSrc(img, true);
       // A page can be pending in the registry but not yet mounted its overlay
       // (the gap between claim and mount). During that gap there are no
-      // lmt:progress events, so showing "Detecting text…" freezes the hover
-      // menu. Default to the aggregate chapter progress until the overlay
+      // lmt:progress events; hold the generic detect label until the overlay
       // mounts and starts emitting per-page updates.
-      progressText = aggregateText();
+      progressText = "Detecting text…";
       status = targetSource && isRegistryPending(targetSource) ? "translating" : "idle";
       // New page → reset step tracking so the bar starts fresh.
       resetStepTracking();
@@ -535,13 +495,6 @@
   }
 
   function updatePosition() {
-    // An auto-pinned page scrolled off-screen must not receive coordinates (they
-    // sit outside the viewport); render the aggregate pill instead.
-    if (targetImg && targetImg === autoImg && hoverImg !== targetImg && !isInViewport(targetImg)) {
-      autoOffscreen = true;
-      return;
-    }
-    autoOffscreen = false;
     if (visible && targetImg && document.body.contains(targetImg)) {
       if (dragOffset) {
         x = dragOffset.x;
@@ -549,52 +502,57 @@
         return;
       }
       const rect = targetImg.getBoundingClientRect();
-      const buttonHeight = 36;
+      // Page scrolled fully out of view — there is no sensible on-screen spot,
+      // so hide the pill rather than parking it at off-screen coordinates.
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        visible = false;
+        return;
+      }
       const margin = 16;
+      const pillHeight = pillEl?.offsetHeight || 40;
+      const minY = 8 + margin;
+      // Stay inside the page's *visible* band: as the page scrolls, y slides so
+      // the pill never drifts above the page top or below its bottom edge.
+      const maxY = Math.max(
+        minY,
+        Math.min(rect.bottom - pillHeight - margin, window.innerHeight - pillHeight - margin),
+      );
+      const clampY = (raw: number) => Math.max(minY, Math.min(maxY, raw));
       const pos = pillPosition ?? "top-left";
 
       switch (pos) {
         case "top-left":
           x = Math.max(16, rect.left + margin);
-          y = Math.max(20, rect.top + margin);
+          y = clampY(rect.top + margin);
           break;
         case "top":
           x = Math.max(16, rect.left + rect.width / 2 - 60);
-          y = Math.max(20, rect.top + margin);
+          y = clampY(rect.top + margin);
           break;
         case "top-right":
           x = Math.max(16, Math.min(window.innerWidth - 140, rect.right - 140));
-          y = Math.max(20, rect.top + margin);
+          y = clampY(rect.top + margin);
           break;
         case "left":
           x = Math.max(16, rect.left + margin);
-          y = Math.max(20, rect.top + rect.height / 2 - buttonHeight / 2);
+          y = clampY(rect.top + rect.height / 2 - pillHeight / 2);
           break;
         case "right":
           x = Math.max(16, Math.min(window.innerWidth - 140, rect.right - 140));
-          y = Math.max(20, rect.top + rect.height / 2 - buttonHeight / 2);
+          y = clampY(rect.top + rect.height / 2 - pillHeight / 2);
           break;
         case "bottom":
           x = Math.max(16, rect.left + rect.width / 2 - 60);
-          y = Math.max(
-            20,
-            Math.min(rect.bottom - buttonHeight - margin, window.innerHeight - buttonHeight - margin)
-          );
+          y = clampY(rect.bottom - pillHeight - margin);
           break;
         case "bottom-right":
           x = Math.max(16, Math.min(window.innerWidth - 140, rect.right - 140));
-          y = Math.max(
-            20,
-            Math.min(rect.bottom - buttonHeight - margin, window.innerHeight - buttonHeight - margin)
-          );
+          y = clampY(rect.bottom - pillHeight - margin);
           break;
         case "bottom-left":
         default:
           x = Math.max(16, rect.left + margin);
-          y = Math.max(
-            20,
-            Math.min(rect.bottom - buttonHeight - margin, window.innerHeight - buttonHeight - margin)
-          );
+          y = clampY(rect.bottom - pillHeight - margin);
           break;
       }
     }
@@ -762,19 +720,16 @@
           targetImg = null;
           return;
         }
-        // Recompute the off-screen pin through updatePosition: an auto page
-        // scrolled away flips to aggregate display instead of hiding outright,
-        // so the running pill stays on-screen and tracks the queue.
+        // No aggregate fallback: an off-screen pinned page simply hides the pill
+        // (pins are kept so scrolling back restores it). updatePosition hides
+        // it directly when the rect clears the viewport.
         if (isInViewport(targetImg)) {
           if (hoverImg === targetImg || autoImg === targetImg) {
             visible = true;
             updatePosition();
           }
-        } else if (targetImg === autoImg && hoverImg !== targetImg) {
-          updatePosition();
         } else {
           visible = false;
-          if (targetImg !== autoImg && hoverImg !== targetImg) targetImg = null;
         }
       });
     }
@@ -813,19 +768,16 @@
       }
     }
 
-    // Live aggregate progress for the pill when no single page is pinned (auto
-    // translate never hovers). The queue publishes active/queued; the registry
-    // publishes completed/detected. Kept at module scope: the module-level
-    // `$derived` pill values read these, so they cannot live inside onMount.
+    // Live queue counters feed the spinner (`pillRunning`) and refresh the pinned
+    // page's own state. The completed/detected tallies no longer render anywhere
+    // here — chapter progress lives in the sidebar readout.
     function handleQueueProgress(e: Event) {
       const detail = (
-        e as CustomEvent<{ active?: number; queued?: number; completed?: number; detected?: number }>
+        e as CustomEvent<{ active?: number; queued?: number }>
       ).detail;
       if (!detail) return;
       aggActive = detail.active ?? aggActive;
       aggQueued = detail.queued ?? aggQueued;
-      aggCompleted = detail.completed ?? aggCompleted;
-      aggDetected = detail.detected ?? aggDetected;
       refreshPageState();
     }
 
@@ -942,7 +894,8 @@
   <div
     role="presentation"
     class="lmt-floating-root fixed z-[999999] pointer-events-auto select-none transition-opacity duration-200 {isDraggingTrigger ? 'cursor-grabbing' : ''}"
-    style={aggOnly ? "top: 20px; right: 16px;" : `top: ${Math.max(8, y)}px; left: ${Math.max(8, x)}px;`}
+    bind:this={pillEl}
+    style={`top: ${Math.max(8, y)}px; left: ${Math.max(8, x)}px;`}
     onmouseenter={() => { cursorInPill = true; cancelHide(); }}
     onmouseleave={() => { cursorInPill = false; scheduleHide(); }}
     onmousedown={(e) => e.stopPropagation()}
