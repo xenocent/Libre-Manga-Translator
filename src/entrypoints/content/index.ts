@@ -40,6 +40,10 @@ import "@/assets/app.css";
 const srcKey = (src: string) =>
   src.startsWith("data:") ? quickHash(src) : src;
 
+/** Dry-run debug mode: fill bubbles with "ABCDE" and skip OCR/translation entirely. */
+const DRY_RUN_KEY = "local:debug-dry-run";
+const DRY_RUN_PLACEHOLDER = "ABCDE";
+
 /**
  * Copy the run-level diagnostic facts onto a `DebugEntry` (LMT-032).
  *
@@ -644,6 +648,7 @@ export default defineContentScript({
                     "local:use-server-api-key",
                     "local:server-api-key",
                     "sync:script-gate",
+                    DRY_RUN_KEY,
                   ]);
                   const runtime = Object.fromEntries(
                     runtimeItems.map((i) => [i.key, i.value]),
@@ -655,7 +660,20 @@ export default defineContentScript({
                     boxes: bboxes.length,
                   });
 
-                  const resp = await browser.runtime.sendMessage({
+                  // Dry run: a real raw-text retranslate still hits the model so
+                  // the editor stays usable; only the automatic page pipeline is
+                  // stubbed.
+                  const dryRun = !opts?.rawText && !!runtime[DRY_RUN_KEY];
+
+                  const resp: any = dryRun
+                    ? {
+                        translations: bboxes.map(() => DRY_RUN_PLACEHOLDER),
+                        sourceTexts: bboxes.map(() => ""),
+                        gateSkip: bboxes.map(() => null),
+                        gate: { mode: "off", checked: 0, skipped: 0, unavailable: false },
+                        timing: { translate: 0 },
+                      }
+                    : await browser.runtime.sendMessage({
                     type: "TRANSLATE_IMAGE",
                     data: {
                       src: src,
@@ -700,9 +718,12 @@ export default defineContentScript({
                     calls: resp?.diagnostics?.llmCalls,
                   });
 
+                  // Dry-run stubs carry no provider diagnostics, so passing them
+                  // would book the placeholder page against the real provider's
+                  // usage counters.
                   void recordProviderUsage(
                     curMode,
-                    resp?.diagnostics,
+                    dryRun ? undefined : resp?.diagnostics,
                     curMode === "gemini" ? debugCtx.geminiModel : debugCtx.serverModel,
                   ).catch((err) =>
                     console.warn("LMT: usage counter write failed:", err),
@@ -801,7 +822,7 @@ export default defineContentScript({
                       id: crypto.randomUUID(),
                       timestamp: Date.now(),
                       success: true,
-                      mode: curMode,
+                      mode: dryRun ? "dry-run" : curMode,
                       version: debugCtx.version,
                       device: debugCtx.device,
                       backend: curMode === "webgpu" ? backend : undefined,
@@ -876,7 +897,9 @@ export default defineContentScript({
                   // a page got a response is what keeps a refresh from paying
                   // for the same request again; only the *series context* stays
                   // gated, because that is the part an echoed page can poison
-                  // for the next chapter (LMT-026).
+                  // for the next chapter (LMT-026). A dry-run page is never
+                  // cached: "ABCDE" is a placeholder, not an answer.
+                  if (!dryRun) {
                   const cacheKey = await translationKey();
                   try {
                     await storage.setItem<PageCache>(cacheKey, {
@@ -911,6 +934,7 @@ export default defineContentScript({
                         seriesName ? `"${seriesName}" ` : ""
                       }page ${resolvedPage}; painted as far as the model answered, series context not updated.`,
                     );
+                  }
                   }
                   }
 
@@ -1053,7 +1077,12 @@ export default defineContentScript({
                   });
                   translatedSrcMap.set(srcKey(translatedSrc), originalSrc);
 
-                  // Persist edited translations and bboxes so cache re-open shows them
+                  // Persist edited translations and bboxes so cache re-open shows
+                  // them — but never for a dry-run page: its "ABCDE" is a
+                  // placeholder, so persisting would poison a later real run.
+                  // The flag is re-read here because this callback runs after the
+                  // translate request and may not share its closure.
+                  if (!(await storage.getItem<boolean>(DRY_RUN_KEY))) {
                   const cacheKey = await translationKey();
                   const cache = await storage.getItem<PageCache>(cacheKey);
                   // Written even when the read came back empty: `cleanedSrc` is
@@ -1066,6 +1095,7 @@ export default defineContentScript({
                     sourceTexts: cache?.sourceTexts,
                     cleanedSrc: cached?.url,
                   });
+                  }
 
                   return translatedSrc;
                 },

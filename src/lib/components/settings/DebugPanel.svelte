@@ -3,6 +3,7 @@
   import { Check, Copy, Download, FileText, LoaderCircle, RefreshCw, Trash2, TriangleAlert } from "lucide-svelte";
 
   const DEBUG_ENABLED_KEY = "local:debug-enabled";
+  const DRY_RUN_KEY = "local:debug-dry-run";
   const REVEAL_DEBUG_FILE = "REVEAL_DEBUG_FILE";
 
   let {
@@ -27,6 +28,8 @@
   let expandedId = $state<string | null>(null);
   let debugEnabled = $state(false);
   let togglingEnabled = $state(false);
+  let dryRun = $state(false);
+  let togglingDryRun = $state(false);
   let internalOpen = $state(false);
   let revealingLog = $state(false);
   let revealFailed = $state(false);
@@ -72,6 +75,7 @@
   $effect(() => {
     (async () => {
       debugEnabled = (await storage.getItem<boolean>(DEBUG_ENABLED_KEY)) ?? false;
+      dryRun = (await storage.getItem<boolean>(DRY_RUN_KEY)) ?? false;
       loadLogs();
     })();
   });
@@ -85,6 +89,13 @@
       expandedId = null;
     }
     togglingEnabled = false;
+  }
+
+  async function toggleDryRun() {
+    togglingDryRun = true;
+    dryRun = !dryRun;
+    await storage.setItem(DRY_RUN_KEY, dryRun);
+    togglingDryRun = false;
   }
 
   function openLogs() {
@@ -225,6 +236,24 @@
     </label>
   </div>
 </div>
+
+{#if !compact && debugEnabled}
+<!-- Dry run toggle row (debug-only measurement mode) -->
+<div class="panel-card !p-3 flex items-center justify-between gap-2">
+  <div class="flex flex-col gap-0.5 min-w-0">
+    <span class="text-[13px] font-medium text-[var(--text-primary)]">
+      Dry run (no OCR / translation)
+    </span>
+    <span class="text-xs text-[var(--text-muted)]">
+      Fills bubbles with ABCDE · not cached
+    </span>
+  </div>
+  <label class="switch-cyber is-rose">
+    <input type="checkbox" checked={dryRun} onchange={toggleDryRun} disabled={togglingDryRun} />
+    <span class="track"><span class="thumb"></span></span>
+  </label>
+</div>
+{/if}
 
 {#if !compact && debugEnabled && !listOpen}
   <button
