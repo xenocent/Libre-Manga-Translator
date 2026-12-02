@@ -150,7 +150,7 @@ describe("queue dispatch order", () => {
   it("dispatches the queued page nearest the viewport, not FIFO", async () => {
     // FIFO made a fast scroll to page 15 wait behind pages 1–14.
     const queue = await read("src/entrypoints/content/auto-translate.ts");
-    expect(queue).toContain("const nextIndex = this.pickNext();");
-    expect(queue).toMatch(/private pickNext\(\): number \{[\s\S]*?getBoundingClientRect\(\)/);
+    expect(queue).toMatch(/const nextIndex = this\.pickNext\(\w*\);/);
+    expect(queue).toMatch(/private pickNext\([^)]*\): number \{[\s\S]*?getBoundingClientRect\(\)/);
   });
 });

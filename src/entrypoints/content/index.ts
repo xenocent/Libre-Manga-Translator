@@ -1267,11 +1267,34 @@ export default defineContentScript({
         });
     }
 
+    /**
+     * Cheap async check: does this image already have a finished translation in
+     * storage? The queue uses it to restore cached pages immediately instead of
+     * making them wait for a concurrency slot behind full live work.
+     */
+    async function isPageCached(img: MangaTargetElement): Promise<boolean> {
+      // Dry run replaces translations with "ABCDE" and must not treat cached
+      // real text as a hit, matching getTranslationCache.
+      if (await storage.getItem<boolean>(DRY_RUN_KEY)) return false;
+      const rawSrc = getTargetSource(img, true);
+      if (!rawSrc) return false;
+      const clicked = srcKey(rawSrc);
+      const originalSrc = (clicked && translatedSrcMap.get(clicked)) ?? rawSrc;
+      // Size probe, not a read: a page record holds multi-MB image data URLs.
+      // Probe both the bare key (how WXT stores "local:x") and the prefixed form.
+      const cacheKey = await Registry.resolveCacheKey(originalSrc);
+      const bytes = await browser.storage.local.getBytesInUse([
+        cacheKey.replace(/^local:/, ""),
+        cacheKey,
+      ]);
+      return bytes > 0;
+    }
+
     // ── Auto-Translate Engine (owns the unified queue) ────────────────────
     // Created before the pill so manual clicks enqueue through the same
     // limiter: slider cap when auto is ON, absolute 3 when OFF.
     const autoTranslator = new AutoTranslateOrchestrator();
-    autoTranslator.init(startTranslationPipeline);
+    autoTranslator.init(startTranslationPipeline, isPageCached);
     ctx.onInvalidated(() => autoTranslator.destroy());
 
     // ── Floating Hover Trigger ──────────────────────────────────────────

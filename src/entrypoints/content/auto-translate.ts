@@ -47,7 +47,7 @@ function markAutoState(state: string): void {
 }
 
 export class AutoTranslateQueue {
-  private queue: { img: MangaTargetElement; fn: TranslateFn; key: string }[] = [];
+  private queue: { img: MangaTargetElement; fn: TranslateFn; key: string; cached?: boolean }[] = [];
   // Slots are held for the full pipeline lifetime and released on the
   // registry `lmt:translation-status` done/idle events — NOT when
   // translateFn settles (it resolves right after overlay mount, long
@@ -61,6 +61,8 @@ export class AutoTranslateQueue {
   private seenKeys = new Set<string>();
   private lastTranslateFn: TranslateFn | null = null;
   private statusListener: ((e: Event) => void) | null = null;
+  /** Set by the orchestrator; when present it reports whether a page is already in the cache. */
+  private isPageCached: ((img: MangaTargetElement) => Promise<boolean>) | null = null;
 
   constructor() {
     this.statusListener = (e: Event) => {
@@ -155,6 +157,11 @@ export class AutoTranslateQueue {
     return this.concurrency;
   }
 
+  /** The orchestrator supplies the pipeline's cache lookup so cached pages can bypass the cap. */
+  setIsPageCached(fn: (img: MangaTargetElement) => Promise<boolean>) {
+    this.isPageCached = fn;
+  }
+
   evict(img: MangaTargetElement) {
     const src = getTargetSource(img, true);
     if (!src) return;
@@ -205,8 +212,23 @@ export class AutoTranslateQueue {
     )
       return;
     this.seenKeys.add(k);
-    this.queue.push({ img, fn: translateFn, key: k });
+    const entry: (typeof this.queue)[number] = { img, fn: translateFn, key: k };
+    this.queue.push(entry);
     this.lastTranslateFn = translateFn;
+    // Enqueue stays sync; the cache probe is async, so resolve it in the
+    // background and flag + re-drain when it lands.
+    if (this.isPageCached) {
+      void this.isPageCached(img)
+        .then((cached) => {
+          // Only still-queued entries upgrade; a cancelled/re-dispatched one
+          // must not resurrect itself from a stale probe.
+          if (cached && this.queue.includes(entry)) {
+            entry.cached = true;
+            if (this.lastTranslateFn) this.drain(this.lastTranslateFn);
+          }
+        })
+        .catch(() => {});
+    }
     dlog("queue", "enqueue", {
       page: shortKey(k),
       queued: this.queue.length,
@@ -253,17 +275,24 @@ export class AutoTranslateQueue {
   /**
    * Viewport-first: the queued page closest to the middle of the screen goes
    * next. FIFO made a fast scroll to page 15 wait behind pages 1–14, so the page
-   * being read was the last to translate.
+   * being read was the last to translate. Cached restores outrank live pages,
+   * and when no live slot is free (liveSlot=false) only cached entries compete —
+   * they restore locally and hold no concurrency slot.
    */
-  private pickNext(): number {
+  private pickNext(liveSlot: boolean): number {
     let best = -1;
+    let bestRank = 2;
     let bestDist = Infinity;
     const mid = window.innerHeight / 2;
     this.queue.forEach((item, i) => {
       if (this.activeTargets.has(item.img)) return;
+      if (!liveSlot && !item.cached) return;
       const r = item.img.getBoundingClientRect();
       const dist = Math.abs((r.top + r.bottom) / 2 - mid);
-      if (dist < bestDist) {
+      // Cached restores jump the line (rank 0) ahead of live pages.
+      const rank = item.cached ? 0 : 1;
+      if (rank < bestRank || (rank === bestRank && dist < bestDist)) {
+        bestRank = rank;
         bestDist = dist;
         best = i;
       }
@@ -272,8 +301,11 @@ export class AutoTranslateQueue {
   }
 
   private drain(translateFn: (img: MangaTargetElement) => Promise<void>) {
-    while (this.inFlight.size < this.concurrency && this.queue.length > 0) {
-      const nextIndex = this.pickNext();
+    while (this.queue.length > 0) {
+      // Cached pages restore locally (<1s), so they bypass the live concurrency
+      // cap instead of waiting behind full detection+LLM+inpaint dispatches.
+      const liveSlot = this.inFlight.size < this.concurrency;
+      const nextIndex = this.pickNext(liveSlot);
       if (nextIndex < 0) break;
       const [entry] = this.queue.splice(nextIndex, 1);
       const targetImg = entry.img;
@@ -524,8 +556,15 @@ export class AutoTranslateOrchestrator {
     }, 160);
   };
 
-  async init(translateFn: (img: MangaTargetElement) => Promise<void>) {
+  async init(
+    translateFn: (img: MangaTargetElement) => Promise<void>,
+    isPageCached?: (img: MangaTargetElement) => Promise<boolean>,
+  ) {
     this.translateFn = translateFn;
+    // Cached restores jump the concurrency line, so the queue needs the same
+    // cache lookup the pipeline uses. start() delegates to enqueue(), so manual
+    // pill starts get the same bypass.
+    if (isPageCached) this.queue.setIsPageCached(isPageCached);
 
     await this.applyCap();
     await this.loadScope();
