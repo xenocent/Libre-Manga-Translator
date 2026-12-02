@@ -477,6 +477,9 @@ export default defineContentScript({
                 rawImageUrl: src,
 
                 getTranslationCache: async () => {
+                  // A dry run replaces translations with "ABCDE" and must not
+                  // show or reinforce cached real text, so ignore the cache.
+                  if (await storage.getItem<boolean>(DRY_RUN_KEY)) return;
                   const cacheKey = await translationKey();
                   let cache = await storage.getItem<PageCache>(cacheKey);
                   if (!cache) {
@@ -501,24 +504,40 @@ export default defineContentScript({
                   // over the raw src instead made every cache restore pay for a
                   // full LaMa run, which is what a scroll-back felt like a
                   // re-translation.
-                  const translatedSrc = cache.cleanedSrc
-                    ? await drawTranslations(
-                        cache.cleanedSrc,
-                        cache.bboxes,
-                        cache.translations,
-                      )
-                    : await repaintWithTranslations(
-                        src,
-                        cache.bboxes,
-                        cache.translations,
-                      );
+                  let cleanedSrc = cache.cleanedSrc;
+                  let translatedSrc: string;
+                  if (cleanedSrc) {
+                    translatedSrc = await drawTranslations(
+                      cleanedSrc,
+                      cache.bboxes,
+                      cache.translations,
+                    );
+                  } else {
+                    // Repainted without a saved inpainted base. Save the
+                    // inpaint result so the next visit skips LaMa entirely.
+                    const repainted = await repaintWithTranslations(
+                      src,
+                      cache.bboxes,
+                      cache.translations,
+                    );
+                    translatedSrc = repainted.url;
+                    cleanedSrc = repainted.cleanedUrl;
+                    try {
+                      await storage.setItem<PageCache>(cacheKey, {
+                        ...cache,
+                        cleanedSrc,
+                      });
+                    } catch (err) {
+                      console.warn("LMT: cache write failed:", err);
+                    }
+                  }
                   translatedSrcMap.set(srcKey(translatedSrc), originalSrc);
                   return {
                     bboxes: cache.bboxes,
                     translatedSrc,
                     translations: cache.translations,
                     sourceTexts: cache.sourceTexts,
-                    cleanedSrc: cache.cleanedSrc,
+                    cleanedSrc,
                   };
                 },
 

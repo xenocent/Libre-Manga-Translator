@@ -141,7 +141,9 @@
   } | null>(null);
   let history = $state<Bbox[][]>([]);
   let historyIndex = $state(-1);
-  let loadingMsg = $state("Detecting text…");
+  // Starts as "Restoring…": initOverlay awaits a possible cache restore before
+  // anything else, and no detection runs on a cache hit.
+  let loadingMsg = $state("Restoring…");
   let errorMsg = $state("");
   let errorTimer: ReturnType<typeof setTimeout>;
 
@@ -907,9 +909,13 @@ function applyBboxesSort(direction: "rtl" | "ltr" = "rtl") {
   async function initOverlay() {
     const initialCache = await getTranslationCache();
 
-    const rawBboxes = initialCache
-      ? initialCache.bboxes
-      : await requestBubbleDetection();
+    let rawBboxes: Bbox[] | { error: string };
+    if (initialCache) {
+      rawBboxes = initialCache.bboxes;
+    } else {
+      loadingMsg = "Detecting text…";
+      rawBboxes = await requestBubbleDetection();
+    }
 
     if (!Array.isArray(rawBboxes)) {
       // mode starts as "loading", and the wrapper publishes data-lmt-mode from

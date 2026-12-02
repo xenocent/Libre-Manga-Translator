@@ -159,7 +159,7 @@
   function stepFromProgress(msg: string): PipelineStep {
     if (/detect|download/i.test(msg)) return 0;
     if (/translat/i.test(msg)) return 1;
-    if (/render|inpaint/i.test(msg)) return 2;
+    if (/render|inpaint|restor/i.test(msg)) return 2;
     return 0; // fallback: "Detecting text…" or unknown → detect
   }
 

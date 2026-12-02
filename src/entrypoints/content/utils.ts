@@ -129,10 +129,12 @@ export async function repaintWithTranslations(
   imageSrc: string,
   bboxes: Bbox[],
   translations: Translations,
-): Promise<string> {
+): Promise<{ url: string; cleanedUrl: string }> {
   const paintable = bboxes.filter((_, i) => translations[i]);
   const { url } = await inpaintImage(imageSrc, paintable);
-  return drawTranslations(url, bboxes, translations);
+  const cleanedUrl = url;
+  const drawnUrl = await drawTranslations(url, bboxes, translations);
+  return { url: drawnUrl, cleanedUrl };
 }
 
 /**
