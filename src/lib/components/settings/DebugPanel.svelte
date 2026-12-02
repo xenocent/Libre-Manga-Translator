@@ -237,8 +237,8 @@
   </div>
 </div>
 
-{#if !compact && debugEnabled}
-<!-- Dry run toggle row (debug-only measurement mode) -->
+{#if debugEnabled}
+<!-- Dry run toggle row (debug-only measurement mode; shown in the compact System tab too) -->
 <div class="panel-card !p-3 flex items-center justify-between gap-2">
   <div class="flex flex-col gap-0.5 min-w-0">
     <span class="text-[13px] font-medium text-[var(--text-primary)]">
